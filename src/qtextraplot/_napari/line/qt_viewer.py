@@ -216,8 +216,8 @@ class QtViewer(QtViewerInstanceTracker, QWidget):
 
     @property
     def text_overlay(self):
-        """Return text overlay."""
-        return self.canvas._overlay_to_visual[self.viewer.text_overlay]
+        """Return the visual of the text overlay in the first plot cell."""
+        return self.canvas._overlay_to_visual[self.viewer.text_overlay][0]
 
     @property
     def layer_to_visual(self):
