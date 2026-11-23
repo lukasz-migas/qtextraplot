@@ -11,6 +11,14 @@ from qtextra.helpers import make_radio_btn_group, show_menu
 from qtextra.widgets.qt_toolbar_mini import QtMiniToolbar
 from qtpy.QtCore import Qt
 
+try:
+    import napari_plot._qt.component_controls.qt_plot_display_controls as qt_plot_display_controls
+except ModuleNotFoundError as error:
+    if error.name != "napari_plot._qt.component_controls.qt_plot_display_controls":
+        raise
+    # napari-plot 0.4.2 does not include these controls.
+    qt_plot_display_controls = None
+
 if ty.TYPE_CHECKING:
     from napari_plot.viewer import Viewer
     from vispy.scene import Grid
@@ -135,11 +143,18 @@ class QtViewRightToolbar(QtMiniToolbar):
         )
         self.tools_grid_btn = self.add_qta_tool(
             "coordinate_grid",
-            tooltip="Show/hide grid",
+            tooltip="Show/hide plot grid lines",
             checkable=True,
             check=viewer.grid_lines.visible,
             func=self._toggle_grid_lines_visible,
         )
+        if qt_plot_display_controls is not None:
+            self.display_controls = qt_plot_display_controls.QtPlotDisplayControls(
+                self,
+                viewer,
+                open_grid_settings=self.on_open_grid_config,
+                open_label_settings=self.on_open_layer_labels_config,
+            )
         if self.allow_legend:
             self.tools_legend_btn = self.add_qta_tool(
                 "legend",
@@ -209,6 +224,20 @@ class QtViewRightToolbar(QtMiniToolbar):
 
     def _toggle_grid_lines_visible(self, state: bool) -> None:
         self.ref_qt_viewer().viewer.grid_lines.visible = state
+
+    def on_open_grid_config(self) -> None:
+        """Open the tiled grid settings."""
+        from qtextraplot._napari.component_controls.qt_grid_controls import QtGridControls
+
+        dlg = QtGridControls(self.ref_viewer(), self.ref_qt_viewer())
+        dlg.show_left_of_widget(self.display_controls.grid_btn)
+
+    def on_open_layer_labels_config(self) -> None:
+        """Open the layer label settings."""
+        from qtextraplot._napari.component_controls.qt_layer_name_overlay_controls import QtLayerNameOverlayControls
+
+        dlg = QtLayerNameOverlayControls(self.ref_viewer(), self.ref_qt_viewer())
+        dlg.show_left_of_widget(self.display_controls.layer_labels_btn)
 
     def _toggle_legend_visible(self, state: bool) -> None:
         self.ref_qt_viewer().viewer.set_legend_visible(state)

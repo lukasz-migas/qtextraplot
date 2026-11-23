@@ -60,6 +60,41 @@ def test_line_toolbar_controls_napari_plot_legend(qtbot) -> None:
     assert toolbar.tools_legend_btn.isChecked()
 
 
+def test_line_view_toolbar_toggles_display_controls(qtbot: QtBot, _mock_opengl_capabilities: None) -> None:
+    """The embedded toolbar toggles the plot's grid layout, layer labels, and colorbar."""
+    pytest.importorskip("napari_plot._qt.component_controls.qt_plot_display_controls")
+    parent = QWidget()
+    qtbot.addWidget(parent)
+    view = NapariLineView(parent, connect_theme=False)
+    qtbot.addWidget(view.widget)
+    toolbar = view.widget.viewer_right_toolbar
+    controls = toolbar.display_controls
+    assert not controls.layer_labels_btn.isEnabled()
+
+    first = view.viewer.add_line([[0, 0], [1, 1]])
+    second = view.viewer.add_line([[0, 1], [1, 0]])
+    viewer = view.viewer
+    viewer.grid_lines.visible = False
+    controls.grid_btn.click()
+    controls.layer_labels_btn.click()
+    controls.colorbar_btn.click()
+
+    assert viewer.canvas.grid.enabled
+    assert not viewer.grid_lines.visible
+    assert first.name_overlay.visible and second.name_overlay.visible
+    assert viewer.colorbar.visible
+
+    toolbar.tools_grid_btn.click()
+    assert viewer.grid_lines.visible
+    viewer.layers.remove(second)
+    first.name_overlay.visible = False
+    viewer.colorbar.visible = False
+    viewer.canvas.grid.enabled = False
+    assert not controls.grid_btn.isChecked()
+    assert not controls.colorbar_btn.isChecked()
+    assert not controls.layer_labels_btn.isChecked()
+
+
 def test_line_view_reuses_scatter_and_applies_per_point_colors(qtbot, _mock_opengl_capabilities) -> None:
     """Scatter updates should retain the layer and propagate point colors."""
     parent = QWidget()
