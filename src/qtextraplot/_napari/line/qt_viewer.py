@@ -13,7 +13,6 @@ from napari._qt.widgets.qt_dims import QtDims
 from napari._vispy.utils.qt_font import QtFontManager
 from napari.utils.key_bindings import KeymapHandler
 from napari_plot._qt._qapp_model import init_qactions as init_napari_plot_qactions
-from napari_plot._qt._qapp_model import reset_default_keymap
 from napari_plot._qt.qt_layer_list import QtLayerList
 from napari_plot._qt.qt_main_window import Window, _QtMainWindow
 from napari_plot._qt.qt_viewer import QtViewer as _QtViewer
@@ -41,7 +40,6 @@ from qtextraplot.config import CANVAS, CanvasThemes
 if ty.TYPE_CHECKING:
     from napari_plot.viewer import ViewerModel as Viewer
 
-reset_default_keymap()
 register_napari_plot_vispy_overlays()
 register_qtextraplot_vispy_overlays()
 
