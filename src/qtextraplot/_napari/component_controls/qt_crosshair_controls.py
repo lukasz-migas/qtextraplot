@@ -1,30 +1,27 @@
 """Crosshair model controls."""
 
+from __future__ import annotations
+
 import qtextra.helpers as hp
 from napari._qt.widgets.qt_color_swatch import QColorSwatchEdit
-from qtextra.widgets.qt_dialog import QtFramelessPopup
-from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QFormLayout
+from qtpy.QtWidgets import QFormLayout, QWidget
 
 from qtextraplot._napari._enums import ViewerType
+from qtextraplot._napari.component_controls._qt_overlay_controls_base import QtOverlayControlsBase
 
 
-class QtCrosshairControls(QtFramelessPopup):
+class QtCrosshairControls(QtOverlayControlsBase):
     """Popup to control crosshair values."""
 
-    def __init__(self, viewer: "ViewerType", parent=None):
-        self.viewer = viewer
-
-        super().__init__(parent=parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    def __init__(self, viewer: ViewerType, parent: QWidget | None = None) -> None:
+        super().__init__(viewer, parent=parent)
         self.setObjectName("crosshair")
-        self.setMouseTracking(True)
 
-        self.viewer.cross_hair.events.visible.connect(self._on_visible_change)
-        self.viewer.cross_hair.events.width.connect(self._on_width_change)
-        self.viewer.cross_hair.events.color.connect(self._on_color_change)
-        self.viewer.cross_hair.events.window.connect(self._on_window_change)
-        self.viewer.cross_hair.events.position.connect(self._on_position_change)
+        self._connections.connect(self.viewer.cross_hair.events.visible, self._on_visible_change)
+        self._connections.connect(self.viewer.cross_hair.events.width, self._on_width_change)
+        self._connections.connect(self.viewer.cross_hair.events.color, self._on_color_change)
+        self._connections.connect(self.viewer.cross_hair.events.window, self._on_window_change)
+        self._connections.connect(self.viewer.cross_hair.events.position, self._on_position_change)
         self._on_visible_change()
 
     # noinspection PyAttributeOutsideInit
@@ -154,13 +151,3 @@ class QtCrosshairControls(QtFramelessPopup):
         """Update visibility checkbox."""
         with hp.qt_signals_blocked(self.color_swatch):
             self.color_swatch.setColor(self.viewer.cross_hair.color)
-
-    def close(self):
-        """Disconnect events when widget is closing."""
-        events = self.viewer.cross_hair.events
-        events.visible.disconnect(self._on_visible_change)
-        events.width.disconnect(self._on_width_change)
-        events.color.disconnect(self._on_color_change)
-        events.window.disconnect(self._on_window_change)
-        events.position.disconnect(self._on_position_change)
-        super().close()

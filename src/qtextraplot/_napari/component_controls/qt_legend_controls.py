@@ -8,35 +8,34 @@ import numpy as np
 import qtextra.helpers as hp
 from napari._qt.widgets.qt_color_swatch import QColorSwatchEdit
 from napari.layers import Points
-from napari.utils.events import disconnect_events
-from qtextra.widgets.qt_dialog import QtFramelessPopup
-from qtpy.QtCore import Qt, Slot  # type: ignore[attr-defined]
-from qtpy.QtWidgets import QComboBox, QFormLayout
+from qtpy.QtCore import Slot  # type: ignore[attr-defined]
+from qtpy.QtWidgets import QComboBox, QFormLayout, QWidget
 
 from qtextraplot._napari._constants import POSITION_TRANSLATIONS
 from qtextraplot._napari._enums import ViewerType
+from qtextraplot._napari._model_connections import ModelConnections
+from qtextraplot._napari.component_controls._qt_overlay_controls_base import QtOverlayControlsBase
 from qtextraplot._napari.components.overlays.legend import LegendOverlay
 from qtextraplot._napari.image.components.viewer_model import LEGEND_OVERLAY_NAME
 
 
-class QtLegendControls(QtFramelessPopup):
+class QtLegendControls(QtOverlayControlsBase):
     """Popup to control legend overlays."""
 
-    def __init__(self, viewer: ViewerType, parent=None):
-        self.viewer = viewer
+    def __init__(self, viewer: ViewerType, parent: QWidget | None = None) -> None:
         self._selected_overlay: LegendOverlay | None = None
 
-        super().__init__(parent=parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._overlay_connections = ModelConnections()
+        super().__init__(viewer, parent=parent)
+        self._connections.add_cleanup(self._overlay_connections.disconnect)
         self.setObjectName("legend")
-        self.setMouseTracking(True)
 
-        self.viewer.canvas.overlays.events.added.connect(self._on_overlay_collection_change)
-        self.viewer.canvas.overlays.events.removed.connect(self._on_overlay_collection_change)
-        self.viewer.canvas.overlays.events.changed.connect(self._on_overlay_collection_change)
-        self.viewer.layers.events.inserted.connect(self._refresh_source_combo)
-        self.viewer.layers.events.removed.connect(self._refresh_source_combo)
-        self.viewer.layers.events.changed.connect(self._refresh_source_combo)
+        self._connections.connect(self.viewer.canvas.overlays.events.added, self._on_overlay_collection_change)
+        self._connections.connect(self.viewer.canvas.overlays.events.removed, self._on_overlay_collection_change)
+        self._connections.connect(self.viewer.canvas.overlays.events.changed, self._on_overlay_collection_change)
+        self._connections.connect(self.viewer.layers.events.inserted, self._refresh_source_combo)
+        self._connections.connect(self.viewer.layers.events.removed, self._refresh_source_combo)
+        self._connections.connect(self.viewer.layers.events.changed, self._refresh_source_combo)
         self._refresh_overlay_combo()
         self._refresh_source_combo()
 
@@ -169,35 +168,22 @@ class QtLegendControls(QtFramelessPopup):
         return self._legend_overlays().get(overlay_name)
 
     def _connect_selected_overlay(self, overlay: LegendOverlay | None) -> None:
-        if self._selected_overlay is not None:
-            events = self._selected_overlay.events
-            events.visible.disconnect(self._on_visible_change)
-            events.position.disconnect(self._on_position_change)
-            events.source_layer.disconnect(self._on_source_layer_change)
-            events.sync_with_source.disconnect(self._on_auto_sync_change)
-            events.text_color.disconnect(self._on_text_color_change)
-            events.font_size.disconnect(self._on_font_size_change)
-            events.marker_size.disconnect(self._on_marker_size_change)
-            events.row_spacing.disconnect(self._on_row_spacing_change)
-            events.padding.disconnect(self._on_padding_change)
-            events.background_color.disconnect(self._on_background_color_change)
-            events.border_color.disconnect(self._on_border_color_change)
-            events.border_width.disconnect(self._on_border_width_change)
+        self._overlay_connections.disconnect()
         self._selected_overlay = overlay
         if overlay is None:
             return
-        overlay.events.visible.connect(self._on_visible_change)
-        overlay.events.position.connect(self._on_position_change)
-        overlay.events.source_layer.connect(self._on_source_layer_change)
-        overlay.events.sync_with_source.connect(self._on_auto_sync_change)
-        overlay.events.text_color.connect(self._on_text_color_change)
-        overlay.events.font_size.connect(self._on_font_size_change)
-        overlay.events.marker_size.connect(self._on_marker_size_change)
-        overlay.events.row_spacing.connect(self._on_row_spacing_change)
-        overlay.events.padding.connect(self._on_padding_change)
-        overlay.events.background_color.connect(self._on_background_color_change)
-        overlay.events.border_color.connect(self._on_border_color_change)
-        overlay.events.border_width.connect(self._on_border_width_change)
+        self._overlay_connections.connect(overlay.events.visible, self._on_visible_change)
+        self._overlay_connections.connect(overlay.events.position, self._on_position_change)
+        self._overlay_connections.connect(overlay.events.source_layer, self._on_source_layer_change)
+        self._overlay_connections.connect(overlay.events.sync_with_source, self._on_auto_sync_change)
+        self._overlay_connections.connect(overlay.events.text_color, self._on_text_color_change)
+        self._overlay_connections.connect(overlay.events.font_size, self._on_font_size_change)
+        self._overlay_connections.connect(overlay.events.marker_size, self._on_marker_size_change)
+        self._overlay_connections.connect(overlay.events.row_spacing, self._on_row_spacing_change)
+        self._overlay_connections.connect(overlay.events.padding, self._on_padding_change)
+        self._overlay_connections.connect(overlay.events.background_color, self._on_background_color_change)
+        self._overlay_connections.connect(overlay.events.border_color, self._on_border_color_change)
+        self._overlay_connections.connect(overlay.events.border_width, self._on_border_width_change)
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         self.visible_checkbox.setEnabled(enabled)
@@ -473,10 +459,3 @@ class QtLegendControls(QtFramelessPopup):
         overlay_name = self._current_overlay_name()
         if overlay_name is not None:
             self.viewer.clear_legend(overlay_name)
-
-    def close(self) -> None:
-        """Disconnect events when widget is closing."""
-        self._connect_selected_overlay(None)
-        disconnect_events(self.viewer.canvas.overlays.events, self)
-        disconnect_events(self.viewer.layers.events, self)
-        super().close()

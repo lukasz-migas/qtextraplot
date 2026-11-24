@@ -13,21 +13,16 @@ from napari.utils.camera_orientations import (
     VerticalAxisOrientation,
     VerticalAxisOrientationStr,
 )
-from qtextra.widgets.qt_dialog import QtFramelessPopup
-from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QFormLayout, QGridLayout, QHBoxLayout, QLabel, QWidget
 
 from qtextraplot._napari._enums import ViewerType
+from qtextraplot._napari.component_controls._qt_overlay_controls_base import QtOverlayControlsBase
 
 
-class QtCameraControls(QtFramelessPopup):
-    def __init__(self, viewer: ViewerType, parent: QWidget | None = None):
-        self.viewer = viewer
-
-        super().__init__(parent=parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+class QtCameraControls(QtOverlayControlsBase):
+    def __init__(self, viewer: ViewerType, parent: QWidget | None = None) -> None:
+        super().__init__(viewer, parent=parent)
         self.setObjectName("gridControls")
-        self.setMouseTracking(True)
 
     # noinspection PyAttributeOutsideInit
     def make_panel(self) -> QFormLayout:
@@ -165,7 +160,7 @@ class QtCameraControls(QtFramelessPopup):
                 "",  # updated dynamically
             )
             self._update_handedness_help_symbol()
-            self.viewer.scene.camera.events.orientation.connect(self._update_handedness_help_symbol)
+            self._connections.connect(self.viewer.scene.camera.events.orientation, self._update_handedness_help_symbol)
 
         grid_layout.addWidget(QLabel("Orientation:"), 0, 0)
         grid_layout.addWidget(orientation_widget, 0, 1)

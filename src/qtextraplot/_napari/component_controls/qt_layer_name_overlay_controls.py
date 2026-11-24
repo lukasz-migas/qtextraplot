@@ -8,32 +8,29 @@ from contextlib import suppress
 import numpy as np
 import qtextra.helpers as hp
 from napari._qt.widgets.qt_color_swatch import QColorSwatchEdit  # type: ignore[import-untyped]
-from qtextra.widgets.qt_dialog import QtFramelessPopup
-from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QFormLayout, QWidget
 
 from qtextraplot._napari._constants import POSITION_TRANSLATIONS
+from qtextraplot._napari._model_connections import ModelConnections
+from qtextraplot._napari.component_controls._qt_overlay_controls_base import QtOverlayControlsBase
 
 _OVERLAY_PROPERTIES = ("visible", "color", "position", "font_size", "opacity")
 _DEFAULT_COLOR = (0.5, 0.5, 0.5, 1.0)
 _DEFAULT_POSITION = next(iter(POSITION_TRANSLATIONS))
 
 
-class QtLayerNameOverlayControls(QtFramelessPopup):
+class QtLayerNameOverlayControls(QtOverlayControlsBase):
     """Popup to control the name overlays of all napari layers."""
 
     def __init__(self, viewer: ty.Any, parent: QWidget | None = None) -> None:
-        self.viewer = viewer
-        self._connected_overlays: list[ty.Any] = []
-
-        super().__init__(parent=parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._overlay_connections = ModelConnections()
+        super().__init__(viewer, parent=parent)
+        self._connections.add_cleanup(self._overlay_connections.disconnect)
         self.setObjectName("layer_name_overlay")
-        self.setMouseTracking(True)
 
-        self.viewer.layers.events.inserted.connect(self._on_layer_collection_change)
-        self.viewer.layers.events.removed.connect(self._on_layer_collection_change)
-        self.viewer.layers.events.changed.connect(self._on_layer_collection_change)
+        self._connections.connect(self.viewer.layers.events.inserted, self._on_layer_collection_change)
+        self._connections.connect(self.viewer.layers.events.removed, self._on_layer_collection_change)
+        self._connections.connect(self.viewer.layers.events.changed, self._on_layer_collection_change)
         self._refresh_overlay_connections()
 
     def _layer_iter(self) -> ty.Iterator[ty.Any]:
@@ -63,20 +60,12 @@ class QtLayerNameOverlayControls(QtFramelessPopup):
         """Connect model events for one overlay."""
         for attribute in _OVERLAY_PROPERTIES:
             with suppress(AttributeError):
-                getattr(overlay.events, attribute).connect(self._on_overlay_change)
-
-    def _disconnect_overlay(self, overlay: ty.Any) -> None:
-        """Disconnect model events for one overlay."""
-        for attribute in _OVERLAY_PROPERTIES:
-            with suppress(AttributeError, TypeError, ValueError):
-                getattr(overlay.events, attribute).disconnect(self._on_overlay_change)
+                self._overlay_connections.connect(getattr(overlay.events, attribute), self._on_overlay_change)
 
     def _refresh_overlay_connections(self, _event: ty.Any = None) -> None:
         """Refresh model event connections after the layer collection changes."""
-        for overlay in self._connected_overlays:
-            self._disconnect_overlay(overlay)
-        self._connected_overlays = self._overlays()
-        for overlay in self._connected_overlays:
+        self._overlay_connections.disconnect()
+        for overlay in self._overlays():
             self._connect_overlay(overlay)
         self._sync_controls()
 
@@ -90,7 +79,7 @@ class QtLayerNameOverlayControls(QtFramelessPopup):
 
     def _sync_controls(self) -> None:
         """Update widgets from the first available layer name overlay."""
-        has_overlay = bool(self._connected_overlays)
+        has_overlay = bool(self._overlays())
         with hp.qt_signals_blocked(self.visible_checkbox):
             self.visible_checkbox.setChecked(self._get_common_value("visible", False))
         with hp.qt_signals_blocked(self.color_swatch):
@@ -184,13 +173,3 @@ class QtLayerNameOverlayControls(QtFramelessPopup):
     def on_change_opacity(self) -> None:
         """Update opacity on every layer name overlay."""
         self._set_overlay_value("opacity", self.opacity_spinbox.value())
-
-    def close(self) -> bool:
-        """Disconnect model events when the popup closes."""
-        self.viewer.layers.events.inserted.disconnect(self._on_layer_collection_change)
-        self.viewer.layers.events.removed.disconnect(self._on_layer_collection_change)
-        self.viewer.layers.events.changed.disconnect(self._on_layer_collection_change)
-        for overlay in self._connected_overlays:
-            self._disconnect_overlay(overlay)
-        self._connected_overlays.clear()
-        return super().close()
