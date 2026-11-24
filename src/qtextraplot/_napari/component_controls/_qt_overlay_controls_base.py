@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import typing as ty
+from functools import partial
 
 import qtextra.helpers as hp
 from napari._qt.widgets.qt_color_swatch import QColorSwatchEdit
@@ -30,18 +31,26 @@ def _widget_accessors(widget: QWidget) -> tuple[ty.Any, ty.Callable[[], ty.Any],
     return widget.valueChanged, widget.value, widget.setValue
 
 
+def _disconnect_model_events(connections: list[tuple[ty.Any, ty.Callable[..., None]]], *_args: object) -> None:
+    """Disconnect the recorded model events without accessing the popup."""
+    for emitter, callback in connections:
+        emitter.disconnect(callback)
+    connections.clear()
+
+
 class QtOverlayControlsBase(QtFramelessPopup):
     """Popup whose widgets are kept in sync with napari overlay model fields."""
 
-    def __init__(self, viewer: ViewerType, parent: QWidget | None = None):
+    def __init__(self, viewer: ViewerType, parent: QWidget | None = None) -> None:
         self.viewer = viewer
-        self._connections: list[tuple[ty.Any, ty.Callable]] = []
+        self._connections: list[tuple[ty.Any, ty.Callable[..., None]]] = []
 
         super().__init__(parent=parent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setMouseTracking(True)
+        self.destroyed.connect(partial(_disconnect_model_events, self._connections))
 
-    def _connect(self, emitter: ty.Any, callback: ty.Callable) -> None:
+    def _connect(self, emitter: ty.Any, callback: ty.Callable[..., None]) -> None:
         """Connect a model event and remember it so it is disconnected on close."""
         emitter.connect(callback)
         self._connections.append((emitter, callback))
@@ -71,9 +80,6 @@ class QtOverlayControlsBase(QtFramelessPopup):
         _on_visible_change()
         self._connect(overlay.events.visible, _on_visible_change)
 
-    def close(self) -> None:
+    def _on_teardown(self) -> None:
         """Disconnect model events when the popup closes."""
-        for emitter, callback in self._connections:
-            emitter.disconnect(callback)
-        self._connections.clear()
-        super().close()
+        _disconnect_model_events(self._connections)
