@@ -12,7 +12,7 @@ from qtextra.widgets.qt_toolbar_mini import QtMiniToolbar
 from qtpy.QtCore import Qt
 
 try:
-    import napari_plot._qt.component_controls.qt_plot_display_controls as qt_plot_display_controls
+    from napari_plot._qt.component_controls import qt_plot_display_controls
 except ModuleNotFoundError as error:
     if error.name != "napari_plot._qt.component_controls.qt_plot_display_controls":
         raise
@@ -147,6 +147,7 @@ class QtViewRightToolbar(QtMiniToolbar):
             checkable=True,
             check=viewer.grid_lines.visible,
             func=self._toggle_grid_lines_visible,
+            func_menu=self._open_grid_lines_controls,
         )
         if qt_plot_display_controls is not None:
             self.display_controls = qt_plot_display_controls.QtPlotDisplayControls(
@@ -266,6 +267,13 @@ class QtViewRightToolbar(QtMiniToolbar):
         dlg = QtLegendControls(self.ref_viewer(), self.ref_qt_viewer())
         dlg.show_left_of_widget(self.tools_legend_btn)
 
+    def _open_grid_lines_controls(self) -> None:
+        """Open grid line overlay controls beside the toolbar button."""
+        from napari_plot._qt.component_controls.qt_grid_lines_controls import QtGridLinesControls
+
+        dlg = QtGridLinesControls(self.ref_viewer(), self.ref_qt_viewer())
+        dlg.show_left_of_widget(self.tools_grid_btn, x_offset=dlg.width() * 2)
+
     def _toggle_axes_visible(self, state: bool) -> None:
         self.ref_qt_viewer().viewer.axis.visible = state
 
@@ -274,7 +282,7 @@ class QtViewRightToolbar(QtMiniToolbar):
         show_menu(menu=create_tools_menu(self))
 
     def on_open_axes_config(self) -> None:
-        """Open scalebar config."""
+        """Open axes config."""
         from napari_plot._qt.component_controls.qt_axis_controls import QtAxisControls
 
         dlg = QtAxisControls(self.ref_viewer(), self.ref_qt_viewer())
