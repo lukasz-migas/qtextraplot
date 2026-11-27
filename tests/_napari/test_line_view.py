@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -14,14 +16,17 @@ from napari._app_model.constants import MenuId  # noqa: E402
 from napari._app_model.context import get_context  # noqa: E402
 from napari._qt._qapp_model import build_qmodel_menu  # noqa: E402
 from napari._qt.containers.qt_layer_model import LockedRole  # noqa: E402
+from napari._qt.dialogs.screenshot_dialog import ScreenshotDialog  # noqa: E402
 from napari.components import LayerList  # noqa: E402
 from napari_plot.viewer import ViewerModel  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
 from qtpy.QtCore import QPoint, Qt  # noqa: E402
+from qtpy.QtGui import QImage  # noqa: E402
 from qtpy.QtWidgets import QWidget  # noqa: E402
 
 from qtextraplot._napari.line.component_controls.qt_view_toolbar import QtViewRightToolbar  # noqa: E402
 from qtextraplot._napari.line.wrapper import NapariLineView  # noqa: E402
+from qtextraplot._napari.widgets import QtScreenshotDialog  # noqa: E402
 
 
 def test_line_toolbar_controls_napari_plot_legend(qtbot) -> None:
@@ -93,6 +98,55 @@ def test_line_view_toolbar_toggles_display_controls(qtbot: QtBot, _mock_opengl_c
     assert not controls.grid_btn.isChecked()
     assert not controls.colorbar_btn.isChecked()
     assert not controls.layer_labels_btn.isChecked()
+
+
+@pytest.mark.parametrize("canvas_only", [None, True, False], ids=["toolbar", "canvas", "widget"])
+def test_line_view_toolbar_saves_screenshot(
+    qtbot: QtBot,
+    _mock_opengl_capabilities: None,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+    canvas_only: bool | None,
+) -> None:
+    """The toolbar and both export settings modes should write a readable PNG."""
+    view = NapariLineView(None, connect_theme=False)
+    qtbot.addWidget(view.widget)
+    toolbar = view.widget.viewer_right_toolbar
+    path = tmp_path / "plot.png"
+    canvas = view.widget.canvas
+    original_size = canvas.size
+
+    def accept_screenshot(dialog: ScreenshotDialog) -> int:
+        dialog.setOption(dialog.Option.DontUseNativeDialog)
+        dialog.selectFile(str(path))
+        dialog.accept()
+        return dialog.result()
+
+    def grab_framebuffer() -> QImage:
+        height, width = canvas.size
+        image = QImage(width, height, QImage.Format.Format_RGBA8888)
+        image.fill(Qt.GlobalColor.red)
+        return image
+
+    monkeypatch.setattr(ScreenshotDialog, "exec", accept_screenshot)
+    monkeypatch.setattr(canvas.native, "devicePixelRatioF", lambda: 1.0)
+    monkeypatch.setattr(canvas.native, "grabFramebuffer", grab_framebuffer)
+    if canvas_only is None:
+        toolbar.tools_save_btn.click()
+    else:
+        dialog = QtScreenshotDialog(view.widget, toolbar)
+        qtbot.addWidget(dialog)
+        dialog.size_x.setValue(140)
+        dialog.size_y.setValue(100)
+        dialog.scale.setValue(2)
+        dialog.canvas_only.setChecked(canvas_only)
+        dialog.on_save_figure()
+
+    image = QImage(str(path))
+    assert not image.isNull()
+    if canvas_only:
+        assert (image.width(), image.height()) == (280, 200)
+        assert canvas.size == original_size
 
 
 def test_line_view_reuses_scatter_and_applies_per_point_colors(qtbot, _mock_opengl_capabilities) -> None:
