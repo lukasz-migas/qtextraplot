@@ -61,6 +61,8 @@ class VispyCrosshairOverlay(ViewerOverlayMixin, VispySceneOverlay):
         self.overlay.events.window.connect(self._on_data_change)
 
         self._on_visible_change()
+        # napari only applies blending on change/reset; apply it now so the line is drawn without depth test
+        self._on_blending_change()
         self._on_data_change(None)
 
     def _on_data_change(self, _evt=None):
