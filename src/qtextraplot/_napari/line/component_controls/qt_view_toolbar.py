@@ -11,6 +11,14 @@ from qtextra.helpers import make_radio_btn_group, show_menu
 from qtextra.widgets.qt_toolbar_mini import QtMiniToolbar
 from qtpy.QtCore import Qt
 
+try:
+    from napari_plot._qt.component_controls import qt_plot_display_controls
+except ModuleNotFoundError as error:
+    if error.name != "napari_plot._qt.component_controls.qt_plot_display_controls":
+        raise
+    # napari-plot 0.4.2 does not include these controls.
+    qt_plot_display_controls = None
+
 if ty.TYPE_CHECKING:
     from napari_plot.viewer import Viewer
     from vispy.scene import Grid
@@ -134,12 +142,20 @@ class QtViewRightToolbar(QtMiniToolbar):
             func=self._open_tools_menu,
         )
         self.tools_grid_btn = self.add_qta_tool(
-            "grid",
-            tooltip="Show/hide grid",
+            "coordinate_grid",
+            tooltip="Show/hide plot grid lines",
             checkable=True,
             check=viewer.grid_lines.visible,
             func=self._toggle_grid_lines_visible,
+            func_menu=self._open_grid_lines_controls,
         )
+        if qt_plot_display_controls is not None:
+            self.display_controls = qt_plot_display_controls.QtPlotDisplayControls(
+                self,
+                viewer,
+                open_grid_settings=self.on_open_grid_config,
+                open_label_settings=self.on_open_layer_labels_config,
+            )
         if self.allow_legend:
             self.tools_legend_btn = self.add_qta_tool(
                 "legend",
@@ -210,6 +226,20 @@ class QtViewRightToolbar(QtMiniToolbar):
     def _toggle_grid_lines_visible(self, state: bool) -> None:
         self.ref_qt_viewer().viewer.grid_lines.visible = state
 
+    def on_open_grid_config(self) -> None:
+        """Open the tiled grid settings."""
+        from qtextraplot._napari.component_controls.qt_grid_controls import QtGridControls
+
+        dlg = QtGridControls(self.ref_viewer(), self.ref_qt_viewer())
+        dlg.show_left_of_widget(self.display_controls.grid_btn)
+
+    def on_open_layer_labels_config(self) -> None:
+        """Open the layer label settings."""
+        from qtextraplot._napari.component_controls.qt_layer_name_overlay_controls import QtLayerNameOverlayControls
+
+        dlg = QtLayerNameOverlayControls(self.ref_viewer(), self.ref_qt_viewer())
+        dlg.show_left_of_widget(self.display_controls.layer_labels_btn)
+
     def _toggle_legend_visible(self, state: bool) -> None:
         self.ref_qt_viewer().viewer.set_legend_visible(state)
         self._sync_legend_button()
@@ -237,6 +267,13 @@ class QtViewRightToolbar(QtMiniToolbar):
         dlg = QtLegendControls(self.ref_viewer(), self.ref_qt_viewer())
         dlg.show_left_of_widget(self.tools_legend_btn)
 
+    def _open_grid_lines_controls(self) -> None:
+        """Open grid line overlay controls beside the toolbar button."""
+        from napari_plot._qt.component_controls.qt_grid_lines_controls import QtGridLinesControls
+
+        dlg = QtGridLinesControls(self.ref_viewer(), self.ref_qt_viewer())
+        dlg.show_left_of_widget(self.tools_grid_btn, x_offset=dlg.width() * 2)
+
     def _toggle_axes_visible(self, state: bool) -> None:
         self.ref_qt_viewer().viewer.axis.visible = state
 
@@ -245,7 +282,7 @@ class QtViewRightToolbar(QtMiniToolbar):
         show_menu(menu=create_tools_menu(self))
 
     def on_open_axes_config(self) -> None:
-        """Open scalebar config."""
+        """Open axes config."""
         from napari_plot._qt.component_controls.qt_axis_controls import QtAxisControls
 
         dlg = QtAxisControls(self.ref_viewer(), self.ref_qt_viewer())

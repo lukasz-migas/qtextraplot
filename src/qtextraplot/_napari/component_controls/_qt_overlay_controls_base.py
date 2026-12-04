@@ -12,6 +12,7 @@ from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QCheckBox, QComboBox, QWidget
 
 from qtextraplot._napari._enums import ViewerType
+from qtextraplot._napari._model_connections import ModelConnections
 
 
 def _widget_accessors(widget: QWidget) -> tuple[ty.Any, ty.Callable[[], ty.Any], ty.Callable[[ty.Any], None]]:
@@ -33,18 +34,14 @@ def _widget_accessors(widget: QWidget) -> tuple[ty.Any, ty.Callable[[], ty.Any],
 class QtOverlayControlsBase(QtFramelessPopup):
     """Popup whose widgets are kept in sync with napari overlay model fields."""
 
-    def __init__(self, viewer: ViewerType, parent: QWidget | None = None):
+    def __init__(self, viewer: ViewerType, parent: QWidget | None = None) -> None:
         self.viewer = viewer
-        self._connections: list[tuple[ty.Any, ty.Callable]] = []
+        self._connections = ModelConnections()
 
         super().__init__(parent=parent)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setMouseTracking(True)
-
-    def _connect(self, emitter: ty.Any, callback: ty.Callable) -> None:
-        """Connect a model event and remember it so it is disconnected on close."""
-        emitter.connect(callback)
-        self._connections.append((emitter, callback))
+        self._connections.disconnect_on_destroyed(self)
 
     def _bind(self, overlay: Overlay, field: str, widget: QWidget) -> QWidget:
         """Keep ``widget`` and ``overlay.<field>`` in sync in both directions."""
@@ -59,7 +56,7 @@ class QtOverlayControlsBase(QtFramelessPopup):
 
         _to_widget()
         signal.connect(_to_model)
-        self._connect(getattr(overlay.events, field), _to_widget)
+        self._connections.connect(getattr(overlay.events, field), _to_widget)
         return widget
 
     def _bind_enabled(self, overlay: Overlay, *widgets: QWidget) -> None:
@@ -69,11 +66,8 @@ class QtOverlayControlsBase(QtFramelessPopup):
             hp.disable_widgets(*widgets, disabled=not overlay.visible)
 
         _on_visible_change()
-        self._connect(overlay.events.visible, _on_visible_change)
+        self._connections.connect(overlay.events.visible, _on_visible_change)
 
-    def close(self) -> None:
+    def _on_teardown(self) -> None:
         """Disconnect model events when the popup closes."""
-        for emitter, callback in self._connections:
-            emitter.disconnect(callback)
-        self._connections.clear()
-        super().close()
+        self._connections.disconnect()

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import typing as ty
+from functools import partial
 from weakref import ref
 
 import qtextra.helpers as hp
@@ -12,6 +13,7 @@ from qtextra.widgets.qt_dialog import QtFramelessTool
 from qtpy.QtCore import Qt, Signal
 from qtpy.QtWidgets import QVBoxLayout, QWidget
 
+from qtextraplot._napari._model_connections import ModelConnections
 from qtextraplot._napari.layer_controls.qt_layer_bound_controls import (
     QtLayerBoundLabelsControls,
     QtLayerBoundShapesControls,
@@ -37,30 +39,29 @@ class ImageMaskROIExtractPopupBase(QtFramelessTool):
         msg: str = "When you have finished selecting region(s) of interest, please click on OK.",
         n_max: int = 1,
         auto_close: bool = False,
-    ):
+    ) -> None:
         self.ref_viewer: ty.Callable[[None], NapariImageView] = ref(viewer)
         self.layer = layer
         self.msg = msg
         self.n_max = n_max
         self.auto_close = auto_close
+        self._connections = ModelConnections()
         super().__init__(parent)
-        viewer.viewer.events.help.connect(self._on_help_changed)
-        viewer.viewer.layers.events.removed.connect(self._on_layer_removed)
-        viewer.viewer.layers.selection.events.active.connect(self._on_layer_active)
+        self._connections.connect(viewer.viewer.events.help, self._on_help_changed)
+        self._connections.connect(viewer.viewer.layers.events.removed, self._on_layer_removed)
+        self._connections.connect(viewer.viewer.layers.selection.events.active, self._on_layer_active)
+        self._connections.disconnect_on_destroyed(self)
 
     def events(self) -> EventEmitter | None:
         """Events."""
         viewer: NapariImageView = self.ref_viewer()  # type: ignore[assignment]
-        if hasattr(viewer.widget.viewerToolbar, "events"):
+        if viewer is not None and hasattr(viewer.widget.viewerToolbar, "events"):
             return viewer.widget.viewerToolbar.events  # type: ignore[union-attr]
         return None
 
     def _on_teardown(self) -> None:
-        """Clean-up."""
-        viewer: NapariImageView = self.ref_viewer()  # type: ignore[assignment]
-        disconnect_events(viewer.viewer.events, self)
-        disconnect_events(viewer.viewer.layers.events, self)
-        disconnect_events(viewer.viewer.layers.selection.events, self)
+        """Disconnect viewer and layer listeners when the popup closes."""
+        self._connections.disconnect()
 
     def _on_layer_removed(self, event: Event) -> None:
         """Indicate if layer has been deleted."""
@@ -97,6 +98,10 @@ class ImageMaskROIExtractPopupBase(QtFramelessTool):
     def make_panel(self) -> QVBoxLayout:
         """Make panel."""
         layer_controls = self._make_layer_controls()
+        self._connections.add_cleanup(partial(disconnect_events, self.layer.events, layer_controls))
+        for child in layer_controls.children():
+            if disconnect := getattr(child, "disconnect_widget_controls", None):
+                self._connections.add_cleanup(disconnect)
 
         # accept/cancel buttons
         label = hp.make_label(self, self.msg, wrap=True)

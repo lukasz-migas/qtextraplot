@@ -7,30 +7,29 @@ import typing as ty
 import numpy as np
 import qtextra.helpers as hp
 from napari._qt.widgets.qt_color_swatch import QColorSwatchEdit
-from napari.utils.events import disconnect_events
-from qtextra.widgets.qt_dialog import QtFramelessPopup
-from qtpy.QtCore import Qt, Slot  # type: ignore[attr-defined]
-from qtpy.QtWidgets import QComboBox, QFormLayout
+from qtpy.QtCore import Slot  # type: ignore[attr-defined]
+from qtpy.QtWidgets import QComboBox, QFormLayout, QWidget
 
 from qtextraplot._napari._enums import ViewerType
+from qtextraplot._napari._model_connections import ModelConnections
+from qtextraplot._napari.component_controls._qt_overlay_controls_base import QtOverlayControlsBase
 from qtextraplot._napari.components.overlays.object_outlines import ObjectOutlinesOverlay
 
 
-class QtObjectOutlineControls(QtFramelessPopup):
+class QtObjectOutlineControls(QtOverlayControlsBase):
     """Popup to control object outline overlays."""
 
-    def __init__(self, viewer: ViewerType, parent=None):
-        self.viewer = viewer
+    def __init__(self, viewer: ViewerType, parent: QWidget | None = None) -> None:
         self._selected_overlay: ObjectOutlinesOverlay | None = None
 
-        super().__init__(parent=parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self._overlay_connections = ModelConnections()
+        super().__init__(viewer, parent=parent)
+        self._connections.add_cleanup(self._overlay_connections.disconnect)
         self.setObjectName("object_outlines")
-        self.setMouseTracking(True)
 
-        self.viewer.scene.overlays.events.added.connect(self._on_overlay_collection_change)
-        self.viewer.scene.overlays.events.removed.connect(self._on_overlay_collection_change)
-        self.viewer.scene.overlays.events.changed.connect(self._on_overlay_collection_change)
+        self._connections.connect(self.viewer.scene.overlays.events.added, self._on_overlay_collection_change)
+        self._connections.connect(self.viewer.scene.overlays.events.removed, self._on_overlay_collection_change)
+        self._connections.connect(self.viewer.scene.overlays.events.changed, self._on_overlay_collection_change)
         self._refresh_overlay_combo()
 
     # noinspection PyAttributeOutsideInit
@@ -100,22 +99,16 @@ class QtObjectOutlineControls(QtFramelessPopup):
         return self._object_outline_overlays().get(overlay_name)
 
     def _connect_selected_overlay(self, overlay: ObjectOutlinesOverlay | None) -> None:
-        if self._selected_overlay is not None:
-            events = self._selected_overlay.events
-            events.visible.disconnect(self._on_visible_change)
-            events.closed.disconnect(self._on_closed_change)
-            events.outlines.disconnect(self._on_outlines_change)
-            for outline in self._selected_overlay.outlines:
-                disconnect_events(outline.events, self)
+        self._overlay_connections.disconnect()
         self._selected_overlay = overlay
         if overlay is None:
             return
-        overlay.events.visible.connect(self._on_visible_change)
-        overlay.events.closed.connect(self._on_closed_change)
-        overlay.events.outlines.connect(self._on_outlines_change)
+        self._overlay_connections.connect(overlay.events.visible, self._on_visible_change)
+        self._overlay_connections.connect(overlay.events.closed, self._on_closed_change)
+        self._overlay_connections.connect(overlay.events.outlines, self._on_outlines_change)
         for outline in overlay.outlines:
-            outline.events.width.connect(self._on_width_change)
-            outline.events.color.connect(self._on_color_change)
+            self._overlay_connections.connect(outline.events.width, self._on_width_change)
+            self._overlay_connections.connect(outline.events.color, self._on_color_change)
 
     def _set_controls_enabled(self, enabled: bool) -> None:
         self.visible_checkbox.setEnabled(enabled)
@@ -234,9 +227,3 @@ class QtObjectOutlineControls(QtFramelessPopup):
         overlay_name = self._current_overlay_name()
         if overlay_name is not None:
             self.viewer.clear_object_outlines(overlay_name)
-
-    def close(self) -> None:
-        """Disconnect events when widget is closing."""
-        self._connect_selected_overlay(None)
-        disconnect_events(self.viewer.scene.overlays.events, self)
-        super().close()

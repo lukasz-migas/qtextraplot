@@ -6,7 +6,9 @@ import warnings
 
 import numpy as np
 import pytest
-from qtpy.QtWidgets import QWidget
+from pytestqt.qtbot import QtBot
+from qtpy.QtCore import QCoreApplication, QEvent, Qt
+from qtpy.QtWidgets import QApplication, QWidget
 
 napari = pytest.importorskip("napari", reason="napari is not installed")
 
@@ -160,7 +162,12 @@ def test_coordinate_grid_controls_sync(qtbot) -> None:
 
 
 @pytest.mark.parametrize("controls_class", [QtAxesControls, QtCursorCrosshairControls, QtCoordinateGridControls])
-def test_overlay_controls_disconnect_on_close(qtbot, controls_class) -> None:
+@pytest.mark.parametrize("dismissal", ["close", "parent-deletion"])
+def test_overlay_controls_disconnect_on_dismissal(
+    qapp: QApplication,
+    controls_class: type[QtAxesControls | QtCursorCrosshairControls | QtCoordinateGridControls],
+    dismissal: str,
+) -> None:
     viewer = Viewer()
     overlay_events = [
         viewer.scene.overlays.axes.events.visible,
@@ -170,12 +177,50 @@ def test_overlay_controls_disconnect_on_close(qtbot, controls_class) -> None:
     ]
     n_callbacks = [len(emitter) for emitter in overlay_events]
 
-    controls = controls_class(viewer)
-    qtbot.addWidget(controls)
+    parent = QWidget()
+    controls = controls_class(viewer, parent)
     assert [len(emitter) for emitter in overlay_events] != n_callbacks
 
-    controls.close()
+    if dismissal == "close":
+        controls.close()
+        assert [len(emitter) for emitter in overlay_events] == n_callbacks
+
+    parent.deleteLater()
+    QCoreApplication.sendPostedEvents(parent, QEvent.Type.DeferredDelete)
     assert [len(emitter) for emitter in overlay_events] == n_callbacks
+
+
+@pytest.mark.parametrize("dismissal", ["escape", "qt-close"])
+def test_image_toolbar_axes_controls_reopen(qtbot: QtBot, dismissal: str) -> None:
+    viewer = Viewer()
+    toolbar = _toolbar(qtbot, viewer)
+    toolbar.qt_viewer.show()
+    toolbar._toggle_axes_visible(True)
+    scene_axes = viewer.scene.overlays.axes
+
+    toolbar.on_open_axes_config()
+    controls = toolbar.qt_viewer.findChild(QtAxesControls)
+    assert controls is not None
+    with qtbot.waitSignal(controls.destroyed):
+        if dismissal == "escape":
+            qtbot.keyClick(controls, Qt.Key.Key_Escape)
+        else:
+            # A click outside the popup closes it through Qt.
+            QWidget.close(controls)
+        QCoreApplication.sendPostedEvents(controls, QEvent.Type.DeferredDelete)
+
+    toolbar.on_open_axes_config()
+    reopened = toolbar.qt_viewer.findChild(QtAxesControls)
+    assert reopened is not None
+    try:
+        assert reopened.scene_visible_checkbox.isChecked()
+        scene_axes.visible = False
+        assert not reopened.scene_visible_checkbox.isChecked()
+        reopened.scene_visible_checkbox.setChecked(True)
+        assert scene_axes.visible
+    finally:
+        reopened.close()
+        QCoreApplication.sendPostedEvents(reopened, QEvent.Type.DeferredDelete)
 
 
 def test_toolbar_toggles_new_overlays(qtbot) -> None:

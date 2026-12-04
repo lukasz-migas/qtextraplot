@@ -8,13 +8,12 @@ from contextlib import suppress
 import numpy as np
 import qtextra.helpers as hp
 from napari._qt._qapp_model.qactions import init_qactions as init_napari_qactions
-from napari._qt.containers.qt_layer_list import QtLayerList
 from napari._qt.qt_main_window import _QtMainWindow as _NapariQtMainWindow
 from napari._qt.widgets.qt_dims import QtDims
 from napari._vispy.utils.qt_font import QtFontManager
 from napari.utils.key_bindings import KeymapHandler
 from napari_plot._qt._qapp_model import init_qactions as init_napari_plot_qactions
-from napari_plot._qt._qapp_model import reset_default_keymap
+from napari_plot._qt.qt_layer_list import QtLayerList
 from napari_plot._qt.qt_main_window import Window, _QtMainWindow
 from napari_plot._qt.qt_viewer import QtViewer as _QtViewer
 from napari_plot._vispy.overlays import register_vispy_overlays as register_napari_plot_vispy_overlays
@@ -39,9 +38,11 @@ from qtextraplot._napari.line.layer_controls.qt_layer_buttons import QtLayerButt
 from qtextraplot.config import CANVAS, CanvasThemes
 
 if ty.TYPE_CHECKING:
-    from napari_plot.viewer import ViewerModel as Viewer
+    from pathlib import Path
 
-reset_default_keymap()
+    from napari_plot.viewer import ViewerModel as Viewer
+    from qtpy.QtGui import QImage
+
 register_napari_plot_vispy_overlays()
 register_qtextraplot_vispy_overlays()
 
@@ -216,8 +217,8 @@ class QtViewer(QtViewerInstanceTracker, QWidget):
 
     @property
     def text_overlay(self):
-        """Return text overlay."""
-        return self.canvas._overlay_to_visual[self.viewer.text_overlay]
+        """Return the visual of the text overlay in the first plot cell."""
+        return self.canvas._overlay_to_visual[self.viewer.text_overlay][0]
 
     @property
     def layer_to_visual(self):
@@ -252,9 +253,24 @@ class QtViewer(QtViewerInstanceTracker, QWidget):
         if dialog.exec():
             pass
 
-    def screenshot(self, path=None, size=None, scale=None, flash=True, canvas_only=False) -> np.ndarray:
-        """Capture a screenshot of the Vispy canvas."""
+    def screenshot(
+        self,
+        path: str | Path | None = None,
+        size: tuple[int, int] | None = None,
+        scale: float | None = None,
+        flash: bool = True,
+        canvas_only: bool = False,
+    ) -> np.ndarray:
+        """Capture the embedded viewer or canvas, optionally saving it to a file.
+
+        Size and scale apply only to canvas captures.
+        """
         return Window.screenshot(self, path=path, flash=flash, size=size, scale=scale, canvas_only=canvas_only)
+
+    resize_canvas = _QtViewer.resize_canvas
+    # Older napari-plot viewers call resize_canvas directly during capture.
+    if hasattr(_QtViewer, "_capture_view"):
+        _capture_view = _QtViewer._capture_view
 
     def _screenshot(
         self,
@@ -263,14 +279,17 @@ class QtViewer(QtViewerInstanceTracker, QWidget):
         flash: bool = True,
         canvas_only: bool = False,
         fit_to_data_extent: bool = False,
-    ):
-        """Capture a screenshot of the Vispy canvas."""
-        return Window._screenshot(
+    ) -> QImage:
+        """Capture the widget or render the plot canvas at the requested resolution."""
+        if not canvas_only:
+            return Window._screenshot(self, flash=flash)
+
+        # The embedded widget is also its own _qt_viewer, so capture the canvas directly.
+        return _QtViewer._screenshot(
             self,
             size=size,
-            scale=scale,
+            scale=1.0 if scale is None else scale,
             flash=flash,
-            canvas_only=canvas_only,
             fit_to_data_extent=fit_to_data_extent,
         )
 

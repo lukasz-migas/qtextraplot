@@ -1,39 +1,36 @@
 """ScaleBar model controls."""
 
+from __future__ import annotations
+
 import numpy as np
 import qtextra.helpers as hp
 from napari._qt.widgets.qt_color_swatch import QColorSwatchEdit
 from napari.components.overlays import ScaleBarOverlay
 from napari.utils._units import get_unit_registry
-from qtextra.widgets.qt_dialog import QtFramelessPopup
-from qtpy.QtCore import Qt
-from qtpy.QtWidgets import QFormLayout
+from qtpy.QtWidgets import QFormLayout, QWidget
 
 from qtextraplot._napari._constants import POSITION_TRANSLATIONS, UNITS_TRANSLATIONS
 from qtextraplot._napari._enums import ViewerType
 from qtextraplot._napari._utilities import set_layer_spatial_calibration
+from qtextraplot._napari.component_controls._qt_overlay_controls_base import QtOverlayControlsBase
 from qtextraplot._napari.widgets.qt_font_size import QtFontSizeWidget
 
 
-class QtScaleBarControls(QtFramelessPopup):
+class QtScaleBarControls(QtOverlayControlsBase):
     """Popup to control scalebar values."""
 
-    def __init__(self, viewer: ViewerType, parent=None):
-        self.viewer = viewer
-
-        super().__init__(parent=parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    def __init__(self, viewer: ViewerType, parent: QWidget | None = None) -> None:
+        super().__init__(viewer, parent=parent)
         self.setObjectName("scalebar")
-        self.setMouseTracking(True)
 
-        self.overlay.events.visible.connect(self._on_visible_change)
-        self.overlay.events.colored.connect(self._on_colored_changed)
-        self.overlay.events.color.connect(self._on_color_changed)
-        self.overlay.events.ticks.connect(self._on_ticks_change)
-        self.overlay.events.box.connect(self._on_box_changed)
-        self.overlay.events.box_color.connect(self._on_box_color_changed)
-        self.overlay.events.position.connect(self._on_position_change)
-        self.overlay.events.font_size.connect(self._on_font_size_change)
+        self._connections.connect(self.overlay.events.visible, self._on_visible_change)
+        self._connections.connect(self.overlay.events.colored, self._on_colored_changed)
+        self._connections.connect(self.overlay.events.color, self._on_color_changed)
+        self._connections.connect(self.overlay.events.ticks, self._on_ticks_change)
+        self._connections.connect(self.overlay.events.box, self._on_box_changed)
+        self._connections.connect(self.overlay.events.box_color, self._on_box_color_changed)
+        self._connections.connect(self.overlay.events.position, self._on_position_change)
+        self._connections.connect(self.overlay.events.font_size, self._on_font_size_change)
         self._on_visible_change()
 
     @property
@@ -222,19 +219,6 @@ class QtScaleBarControls(QtFramelessPopup):
         """Update visibility checkbox."""
         with self.overlay.events.font_size.blocked():
             self.font_size_spinbox.setValue(self.overlay.font_size)
-
-    def close(self) -> None:
-        """Disconnect events when widget is closing."""
-        events = self.overlay.events
-        events.visible.disconnect(self._on_visible_change)
-        events.colored.disconnect(self._on_colored_changed)
-        events.color.disconnect(self._on_color_changed)
-        events.ticks.disconnect(self._on_ticks_change)
-        events.box.disconnect(self._on_box_changed)
-        events.box_color.disconnect(self._on_box_color_changed)
-        events.position.disconnect(self._on_position_change)
-        events.font_size.disconnect(self._on_font_size_change)
-        super().close()
 
 
 def get_value_for_unit(viewer: ViewerType) -> tuple[float, str]:

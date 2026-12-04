@@ -1,34 +1,32 @@
-"""ScaleBar model controls."""
+"""Text overlay controls."""
+
+from __future__ import annotations
 
 import numpy as np
 import qtextra.helpers as hp
 from napari._qt.widgets.qt_color_swatch import QColorSwatchEdit
 from napari.components.overlays import TextOverlay
-from qtextra.widgets.qt_dialog import QtFramelessPopup
-from qtpy.QtCore import Qt, Slot  # type: ignore[attr-defined]
-from qtpy.QtWidgets import QFormLayout
+from qtpy.QtCore import Slot  # type: ignore[attr-defined]
+from qtpy.QtWidgets import QFormLayout, QWidget
 
 from qtextraplot._napari._constants import TEXT_POSITION_TRANSLATIONS
 from qtextraplot._napari._enums import ViewerType
+from qtextraplot._napari.component_controls._qt_overlay_controls_base import QtOverlayControlsBase
 from qtextraplot._napari.widgets.qt_font_size import QtFontSizeWidget
 
 
-class QtTextOverlayControls(QtFramelessPopup):
-    """Popup to control scalebar values."""
+class QtTextOverlayControls(QtOverlayControlsBase):
+    """Popup to control text overlays."""
 
-    def __init__(self, viewer: ViewerType, parent=None):
-        self.viewer = viewer
-
-        super().__init__(parent=parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+    def __init__(self, viewer: ViewerType, parent: QWidget | None = None) -> None:
+        super().__init__(viewer, parent=parent)
         self.setObjectName("text_overlay")
-        self.setMouseTracking(True)
 
-        self.overlay.events.visible.connect(self._on_visible_change)
-        self.overlay.events.color.connect(self._on_color_change)
-        self.overlay.events.position.connect(self._on_position_change)
-        self.overlay.events.font_size.connect(self._on_font_size_change)
-        self.overlay.events.text.connect(self._on_text_change)
+        self._connections.connect(self.overlay.events.visible, self._on_visible_change)
+        self._connections.connect(self.overlay.events.color, self._on_color_change)
+        self._connections.connect(self.overlay.events.position, self._on_position_change)
+        self._connections.connect(self.overlay.events.font_size, self._on_font_size_change)
+        self._connections.connect(self.overlay.events.text, self._on_text_change)
         self._on_visible_change()
 
     @property
@@ -122,13 +120,3 @@ class QtTextOverlayControls(QtFramelessPopup):
         """Update visibility checkbox."""
         with hp.qt_signals_blocked(self.color_swatch):
             self.color_swatch.setColor(self.overlay.color)
-
-    def close(self):
-        """Disconnect events when widget is closing."""
-        events = self.overlay.events
-        events.visible.disconnect(self._on_visible_change)
-        events.color.disconnect(self._on_color_change)
-        events.position.disconnect(self._on_position_change)
-        events.font_size.disconnect(self._on_font_size_change)
-        events.text.disconnect(self._on_text_change)
-        super().close()
