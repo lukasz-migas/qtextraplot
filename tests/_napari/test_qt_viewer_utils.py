@@ -56,6 +56,31 @@ def test_instance_tracker_tracks_current_widget(qtbot):
     assert _TrackedWidget.current() is first
 
 
+def test_destroyed_viewer_is_unregistered_and_orphan_helpers_deleted(qtbot):
+    class _Viewer(QtViewerInstanceTracker, QWidget):
+        _instances = []
+        _instance_index = -1
+
+    registry: list[QWidget] = []
+    viewer = _Viewer()
+    viewer._register_instance(registry)
+    host = QWidget()
+    qtbot.addWidget(host)
+    orphan, adopted = QWidget(), QWidget(host)
+    deleted: list[str] = []
+    orphan.destroyed.connect(lambda: deleted.append("orphan"))
+    adopted.destroyed.connect(lambda: deleted.append("adopted"))
+    viewer._release_on_destroyed(orphan, adopted, None)
+
+    viewer.deleteLater()
+    qtbot.waitUntil(lambda: "orphan" in deleted)
+
+    assert registry == []
+    assert _Viewer._instances == []
+    assert _Viewer.current() is None
+    assert deleted == ["orphan"]
+
+
 def test_calc_status_from_cursor_uses_active_layer_tooltip():
     active = SimpleNamespace(
         _loaded=True,
