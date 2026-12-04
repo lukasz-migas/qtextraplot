@@ -5,10 +5,11 @@ import pytest
 from qtextraplot.mpl import ViewMplLine
 from qtextraplot.napari import NapariImageView, set_layer_spatial_calibration
 from qtextraplot.napari_plot import NapariLineView
-from qtextraplot.pyqtgraph import ViewPyQtGraphImage, ViewPyQtGraphLine, ViewPyQtGraphScatter
 
+pyqtgraph = pytest.importorskip("pyqtgraph")
 vispy = pytest.importorskip("vispy")
 
+from qtextraplot.pyqtgraph import ViewPyQtGraphImage, ViewPyQtGraphLine, ViewPyQtGraphScatter  # noqa: E402
 from qtextraplot.vispy import PlotLine, PlotScatter, ViewVispyLine, ViewVispyScatter  # noqa: E402
 
 
