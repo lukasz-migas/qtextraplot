@@ -1,30 +1,62 @@
-# qtextra
+# qtextraplot
 
-[![License](https://img.shields.io/pypi/l/qtextra.svg?color=green)](https://github.com/illumion-io/qtextra/raw/main/LICENSE)
-[![PyPI](https://img.shields.io/pypi/v/qtextra.svg?color=green)](https://pypi.org/project/qtextra)
-[![Python Version](https://img.shields.io/pypi/pyversions/qtextra.svg?color=green)](https://python.org)
-[![CI](https://github.com/illumion-io/qtextra/actions/workflows/ci.yml/badge.svg)](https://github.com/illumion-io/qtextra/actions/workflows/ci.yml)
-[![codecov](https://codecov.io/gh/illumion-io/qtextra/branch/main/graph/badge.svg)](https://codecov.io/gh/illumion-io/qtextra)
+[![License](https://img.shields.io/pypi/l/qtextraplot.svg?color=green)](https://github.com/lukasz-migas/qtextraplot/raw/main/LICENSE)
+[![PyPI](https://img.shields.io/pypi/v/qtextraplot.svg?color=green)](https://pypi.org/project/qtextraplot)
+[![Python Version](https://img.shields.io/pypi/pyversions/qtextraplot.svg?color=green)](https://python.org)
+[![Test](https://github.com/lukasz-migas/qtextraplot/actions/workflows/test_and_deploy.yml/badge.svg?branch=main)](https://github.com/lukasz-migas/qtextraplot/actions/workflows/test_and_deploy.yml)
 
-Extra widgets for Qt
+Plotting widgets for Qt apps, built on top of [`qtextra`](https://github.com/lukasz-migas/qtextra).
+Wraps several plotting backends behind a consistent view API so they can be
+embedded in PyQt6/PySide6 applications.
 
-## Contributing
+## Backends
 
-Contributions are always welcome. Please feel free to submit PRs with new features, bug fixes, or documentation improvements.
+| Module                    | Backend      | Views                                                                                 | Extra       |
+| ------------------------- | ------------ | ------------------------------------------------------------------------------------- | ----------- |
+| `qtextraplot.napari`      | napari       | `NapariImageView`                                                                     | `2d`        |
+| `qtextraplot.napari_plot` | napari-plot  | `NapariLineView`                                                                      | `1d`        |
+| `qtextraplot.mpl`         | matplotlib   | `ViewMplLine`                                                                         | `mpl`       |
+| `qtextraplot.vispy`       | vispy        | `ViewVispyLine`, `ViewVispyScatter`                                                   | `1d`        |
+| `qtextraplot.pyqtgraph`   | pyqtgraph    | `ViewPyQtGraphCanvas`, `ViewPyQtGraphLine`, `ViewPyQtGraphScatter`, `ViewPyQtGraphImage` | `pyqtgraph` |
+
+The napari views also come with extra overlays (colorbar, crosshair, legend).
+
+## Installation
 
 ```bash
-git clone https://github.com/illumion-io/qtextra.git
-
-pip install -e .[dev]
+pip install "qtextraplot[pyqt6,mpl]"   # pick the backends you need
+pip install "qtextraplot[all]"         # napari, napari-plot, pyqtgraph and PyQt6
 ```
 
+## Quick start
 
-## Release information
+```python
+import numpy as np
+from qtpy.QtWidgets import QApplication
 
-1. Test code and make sure it works.
-2. Reinstall all dependencies and build app and test that it works.
-3. Update git tag and push it.
-4. Reinstall and build app.
-5. Upload to Dropbox.
-6. Update the latest.json file in Dropbox.
-7. Create release with changelog on GitHub (autoims-docs).
+from qtextraplot.mpl import ViewMplLine
+
+app = QApplication([])
+view = ViewMplLine(None, title="Example", x_label="x", y_label="y")
+
+x = np.linspace(0, 10, 400)
+view.plot(x, np.sin(x), color="k")
+view.add_line(x, 0.5 * np.cos(x), gid="secondary", color="tab:red")
+view.add_vline(2.5, gid="cursor")
+
+view.widget.show()
+app.exec()
+```
+
+More examples for each backend are in [`examples/`](examples).
+
+## Development
+
+```bash
+git clone https://github.com/lukasz-migas/qtextraplot.git
+cd qtextraplot
+uv sync --group dev --extra all
+just test   # or: uv run pytest
+```
+
+Contributions are welcome.
