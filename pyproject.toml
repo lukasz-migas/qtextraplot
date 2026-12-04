@@ -33,7 +33,7 @@ dependencies = [
     "qtpy",
     "koyo>=0.3.7",
     "numpy",
-    "qtextra>=0.3.0",
+    "qtextra>=0.4.0",
 ]
 
 # extras
