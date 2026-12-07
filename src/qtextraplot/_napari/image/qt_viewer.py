@@ -158,6 +158,7 @@ class QtViewer(QtViewerInstanceTracker, QWidget):
             self.viewerToolbar.setVisible(False)
             self.viewerToolbar.toolbar_left.setVisible(False)
             self.viewerToolbar.toolbar_right.setVisible(False)
+        self._release_on_destroyed(self.layers, self.controls, self.layerButtons, self.viewerButtons, self.dims)
 
     @property
     def view(self):

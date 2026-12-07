@@ -175,6 +175,7 @@ class QtViewer(QtViewerInstanceTracker, QWidget):
         else:
             self.viewer_left_toolbar.setVisible(False)
             self.viewer_right_toolbar.setVisible(False)
+        self._release_on_destroyed(self.layers, self.controls, self.layerButtons, self.viewerButtons, self.dims)
 
     def _on_active_change(self):
         _QtViewer._on_active_change(self)

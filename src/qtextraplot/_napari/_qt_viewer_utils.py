@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import typing as ty
+import weakref
 from contextlib import suppress
+from functools import partial
 
 import numpy as np
 from qtpy.QtWidgets import QApplication, QWidget
@@ -37,7 +39,20 @@ class QtViewerInstanceTracker:
         self._instances.append(self)
         for registry in registries:
             registry.append(self)
+        self._registries = (self._instances, *registries)
         self.current_index = len(self._instances) - 1
+
+    def _release_on_destroyed(self, *widgets: QWidget | None) -> None:
+        """Unregister the viewer and delete unused helper widgets once the viewer is destroyed.
+
+        Helper widgets (layer list, controls, buttons, dims) are created without a parent so that host applications can
+        place them in their own layouts. Any that were never adopted would otherwise outlive the viewer, together with
+        the viewer model they observe. This runs on ``destroyed`` rather than in ``closeEvent`` because a viewer
+        embedded in another window is destroyed with that window without ever receiving a close event.
+        """
+        self.destroyed.connect(  # type: ignore[attr-defined]
+            partial(_release_viewer, weakref.ref(self), self._registries, type(self), widgets),
+        )
 
     def _stop_worker_threads(self) -> None:
         """Stop dims playback threads; napari calls this on registered windows at exit."""
@@ -45,6 +60,28 @@ class QtViewerInstanceTracker:
         if dims is not None:
             with suppress(RuntimeError):
                 dims.stop()
+
+
+def _release_viewer(
+    viewer_ref: weakref.ref,
+    registries: tuple[list[QWidget], ...],
+    tracker: type[QtViewerInstanceTracker],
+    widgets: tuple[QWidget | None, ...],
+    *_args: ty.Any,
+) -> None:
+    """Remove a destroyed viewer from its registries and delete helper widgets that were never given a parent."""
+    viewer = viewer_ref()
+    if viewer is not None:
+        for registry in registries:
+            registry[:] = [instance for instance in registry if instance is not viewer]
+        tracker._instance_index = min(tracker._instance_index, len(tracker._instances) - 1)
+    for widget in widgets:
+        if widget is None:
+            continue
+        # the wrapper raises RuntimeError if Qt already deleted the underlying object
+        with suppress(RuntimeError):
+            if widget.parent() is None:
+                widget.deleteLater()
 
 
 def calc_status_from_cursor(viewer) -> tuple[str | dict, str] | None:
