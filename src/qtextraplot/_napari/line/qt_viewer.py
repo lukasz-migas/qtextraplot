@@ -141,7 +141,7 @@ class QtViewer(QWidget):
             self._add_layer(layer)
 
         self._set_layout(
-            add_toolbars=add_toolbars, allow_extraction=allow_extraction, allow_tools=allow_tools, **kwargs
+            add_toolbars=add_toolbars, allow_extraction=allow_extraction, allow_tools=allow_tools, **kwargs,
         )
 
         self.viewer_left_toolbar.connect_toolbar()
@@ -275,7 +275,7 @@ class QtViewer(QWidget):
     ):
         """Capture a screenshot of the Vispy canvas."""
         return Window._screenshot(
-            self, size=size, scale=scale, flash=flash, canvas_only=canvas_only, fit_to_data_extent=fit_to_data_extent
+            self, size=size, scale=scale, flash=flash, canvas_only=canvas_only, fit_to_data_extent=fit_to_data_extent,
         )
 
     def clipboard(
@@ -288,7 +288,7 @@ class QtViewer(QWidget):
     ):
         """Take a screenshot of the currently displayed screen and copy the image to the clipboard."""
         img = self._screenshot(
-            flash=flash, canvas_only=canvas_only, size=size, scale=scale, fit_to_data_extent=fit_to_data_extent
+            flash=flash, canvas_only=canvas_only, size=size, scale=scale, fit_to_data_extent=fit_to_data_extent,
         )
         QApplication.clipboard().setImage(img)
 

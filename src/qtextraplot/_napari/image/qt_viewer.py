@@ -14,7 +14,7 @@ from napari._qt.widgets.qt_dims import QtDims
 from napari._vispy.canvas import VispyCanvas
 from napari.utils.key_bindings import KeymapHandler
 from qtpy.QtCore import QCoreApplication, QEvent, Qt
-from qtpy.QtWidgets import QApplication, QHBoxLayout, QVBoxLayout, QWidget
+from qtpy.QtWidgets import QApplication, QWidget
 from superqt import ensure_main_thread
 
 from qtextraplot._napari._vispy import register_vispy_overlays
@@ -217,7 +217,7 @@ class QtViewer(QWidget):
     ):
         """Capture a screenshot of the Vispy canvas."""
         return Window._screenshot(
-            self, size=size, scale=scale, flash=flash, canvas_only=canvas_only, fit_to_data_extent=fit_to_data_extent
+            self, size=size, scale=scale, flash=flash, canvas_only=canvas_only, fit_to_data_extent=fit_to_data_extent,
         )
 
     def clipboard(
@@ -230,7 +230,7 @@ class QtViewer(QWidget):
     ):
         """Take a screenshot of the currently displayed screen and copy the image to the clipboard."""
         img = self._screenshot(
-            flash=flash, canvas_only=canvas_only, size=size, scale=scale, fit_to_data_extent=fit_to_data_extent
+            flash=flash, canvas_only=canvas_only, size=size, scale=scale, fit_to_data_extent=fit_to_data_extent,
         )
         QApplication.clipboard().setImage(img)
 

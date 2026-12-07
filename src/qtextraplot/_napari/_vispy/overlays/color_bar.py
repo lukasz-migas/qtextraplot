@@ -6,6 +6,7 @@ https://github.com/yunzhishi/seismic-canvas/blob/master/seismic_canvas/colorbar_
 
 Minor changes were made to make sure values can be easily updated and old unused figures are closed
 """
+
 import io
 from typing import Tuple
 
@@ -14,12 +15,11 @@ import matplotlib.pyplot as plt
 import numpy as np
 from koyo.utilities import chunks
 from matplotlib.colors import LinearSegmentedColormap
+from qtextra.utils.color import hex_to_rgb
 from vispy.color import get_colormap
 from vispy.scene.visuals import Image
 from vispy.util.dpi import get_dpi
 from vispy.util.event import Event
-
-from qtextra.utils.color import hex_to_rgb
 
 
 def make_vispy_colormap(cmap: str) -> LinearSegmentedColormap:

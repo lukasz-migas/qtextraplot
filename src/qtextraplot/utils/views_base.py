@@ -147,8 +147,7 @@ class ViewBase:
 
         def remove_keys(key):
             """Remove key from kwargs."""
-            if key in kwargs:
-                del kwargs[key]
+            kwargs.pop(key, None)
 
         x_label = kwargs.pop("x_label", self._x_label)
         y_label = kwargs.pop("y_label", self._y_label)
@@ -386,7 +385,7 @@ class ViewBase:
 
         if path is None:
             path = get_save_filename(
-                self.parent, "Save figure...", file_filter=build_wildcard(self.SUPPORTED_FILE_FORMATS)
+                self.parent, "Save figure...", file_filter=build_wildcard(self.SUPPORTED_FILE_FORMATS),
             )
 
         if path is None or path == "":

@@ -6,6 +6,7 @@ import typing as ty
 
 import numpy as np
 from koyo.utilities import get_min_max
+from qtextra.utils.color import hex_to_rgb
 from vispy.scene import AxisWidget, InfiniteLine, SceneCanvas, ViewBox
 from vispy.scene.visuals import Line as LineNode
 from vispy.scene.visuals import Markers as MarkersNode
@@ -13,7 +14,6 @@ from vispy.util import keys
 
 from qtextraplot.vispy.camera import BoxZoomCameraMixin
 from qtextraplot.vispy.models.extents import Extents
-from qtextra.utils.color import hex_to_rgb
 
 
 class BasePlot(SceneCanvas, BoxZoomCameraMixin):
@@ -135,7 +135,7 @@ class BasePlot(SceneCanvas, BoxZoomCameraMixin):
         self.set_xy_view(*self._extents.get_xy())
 
     def _set_xy_limits(
-        self, x_min: float, x_max: float, y_min: float, y_max: float, x_pad: float = 0, y_pad: float = 0
+        self, x_min: float, x_max: float, y_min: float, y_max: float, x_pad: float = 0, y_pad: float = 0,
     ):
         """Sey x/y-axis limits."""
         x_min, x_max, y_min, y_max = x_min - x_pad, x_max + x_pad, y_min - y_pad, y_max + y_pad
@@ -149,7 +149,7 @@ class BasePlot(SceneCanvas, BoxZoomCameraMixin):
     def copy_to_clipboard(self):
         """Copy to clipboard."""
         print("copy_to_clipboard")
-        return None
+        return
 
     def set_xy_view(self, x_min: float, x_max: float, y_min: float, y_max: float):
         """Set x/y limits."""
@@ -462,9 +462,8 @@ class PlotScatter(PlotLine):
 if __name__ == "__main__":  # pragma: no cover
     import sys
 
-    from qtpy.QtWidgets import QDialog, QVBoxLayout
-
     from qtextra.utils.dev import qapplication
+    from qtpy.QtWidgets import QDialog, QVBoxLayout
 
     # def fcn():
     #     global image
