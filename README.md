@@ -55,7 +55,9 @@ More examples for each backend are in [`examples/`](examples).
 Pass `show_toolbar=True` to any PyQtGraph view to add fit, pan, box zoom, grid,
 crosshair, live pointer coordinates, and image export. Embed `view.widget`
 and use `view.figure` to access the underlying `PyQtGraphCanvas`.
-The toolbar is optional for compact embeds. See the [interactive example](examples/pyqtgraph_view.py).
+The toolbar is optional for compact embeds. Run the [plot gallery](examples/pyqtgraph_view.py) with
+`uv run --extra pyqtgraph --extra pyqt6 python examples/pyqtgraph_view.py` to try
+the plot types and interactive styling controls with synthetic data.
 
 ### Mixing plot types
 
