@@ -10,6 +10,7 @@ from pathlib import Path
 import numpy as np
 from koyo.secret import get_short_hash
 from koyo.system import is_installed
+from numpy.typing import ArrayLike
 from qtpy.QtCore import QMutexLocker, QPoint, QRect, QRectF, Qt, Signal
 from qtpy.QtGui import QCloseEvent, QColor, QMouseEvent, QWheelEvent
 from qtpy.QtWidgets import QApplication, QGraphicsItem, QGraphicsRectItem, QRubberBand, QWidget
@@ -23,6 +24,19 @@ if ty.TYPE_CHECKING:
 if not is_installed("pyqtgraph"):
     raise ImportError("please install pyqtgraph using 'pip install pyqtgraph'")  # noqa: TRY003
 import pyqtgraph as pg
+
+_PlotItem = ty.TypeVar("_PlotItem", bound=QGraphicsItem)
+
+
+def _error_bounds(error: ArrayLike | None, size: int) -> tuple[ArrayLike | None, ArrayLike | None]:
+    if error is None:
+        return None, None
+    values = np.asarray(error, dtype=float)
+    if values.shape not in ((), (size,), (2, size)) or np.any(values < 0):
+        raise ValueError("Errors must be nonnegative and have shape (), (N,), or (2, N).")  # noqa: TRY003
+    if values.ndim == 2:
+        return values[0], values[1]
+    return values, values
 
 
 def _mk_pen(color: ty.Any = "w", width: float = 1.0, style: str | None = None) -> QPen:
@@ -159,7 +173,6 @@ class PyQtGraphCanvas(pg.PlotWidget):
         self.setMenuEnabled(False)
         self.setClipToView(True)
         self._ax.setDownsampling(auto=True, mode="peak")
-        self._ax.setTitle(title)
         self._ax.setLabel("bottom", x_label)
         self._ax.setLabel("left", y_label)
         self.getViewBox().sigRangeChanged.connect(self._on_range_changed)
@@ -180,16 +193,28 @@ class PyQtGraphCanvas(pg.PlotWidget):
         background = CANVAS.as_hex("canvas")
         axis = CANVAS.as_hex("axis")
         self.setBackground(background)
+        self._ax.setTitle(self._title or None, color=CANVAS.as_hex("label"))
         for name in ("bottom", "left"):
             axis_item = self._ax.getAxis(name)
             axis_item.setPen(axis)
             axis_item.setTextPen(axis)
+        if self._legend is not None:
+            self._legend.setBrush(background)
+            self._legend.setLabelTextColor(CANVAS.as_hex("label"))
+            for _, label in self._legend.items:
+                label.setText(label.text)
 
     def set_legend(self, entries: ty.Sequence[LegendEntry], *, offset: tuple[int, int] = (-10, 10)) -> None:
         """Replace the plot legend with the supplied entries."""
-        if self._legend is not None:
-            self._legend.scene().removeItem(self._legend)
-        self._legend = self._ax.addLegend(offset=offset)
+        if not entries:
+            self._clear_legend()
+            return
+        if self._legend is None:
+            self._legend = self._ax.addLegend(offset=offset)
+        self._legend.clear()
+        self._legend.setOffset(offset)
+        self._legend.setBrush(CANVAS.as_hex("canvas"))
+        self._legend.setLabelTextColor(CANVAS.as_hex("label"))
         for entry in entries:
             item = pg.ScatterPlotItem(
                 x=[],
@@ -200,6 +225,16 @@ class PyQtGraphCanvas(pg.PlotWidget):
                 size=entry.size,
             )
             self._legend.addItem(item, entry.label)
+
+    def _clear_legend(self) -> None:
+        if self._legend is None:
+            return
+        self._legend.clear()
+        scene = self._legend.scene()
+        if scene is not None:
+            scene.removeItem(self._legend)
+        self._ax.legend = None
+        self._legend = None
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
         """Start Ctrl-drag selection or delegate normal interaction."""
@@ -276,16 +311,17 @@ class PyQtGraphCanvas(pg.PlotWidget):
         self._plot_items.clear()
         self._annotation_items.clear()
         self._patch_items.clear()
-        self._legend = None
-        self._ax.setTitle(self._title)
+        self._clear_legend()
+        self.set_plot_title(self._title)
 
     def copy_to_clipboard(self) -> None:
         """Copy the current canvas to the clipboard."""
         QApplication.clipboard().setPixmap(self.grab())
 
-    def savefig(self, path: str | Path, **_: ty.Any) -> None:
+    def savefig(self, path: str | Path, *, image_format: str | None = None, **_: ty.Any) -> None:
         """Save a raster snapshot of the widget."""
-        self.grab().save(str(path))
+        if not self.grab().save(str(path), image_format):
+            raise OSError(f"Could not write plot image to {path}")  # noqa: TRY003
 
     def tight(self, _tight: bool = True) -> None:
         """Compatibility no-op."""
@@ -296,30 +332,26 @@ class PyQtGraphCanvas(pg.PlotWidget):
     def set_plot_title(self, title: str, **_: ty.Any) -> None:
         """Set plot title."""
         self._title = title
-        self._ax.setTitle(title)
+        self._ax.setTitle(title or None, color=CANVAS.as_hex("label"))
 
     def _add_or_replace_item(self, registry: dict[str, ty.Any], gid: str, item: ty.Any) -> ty.Any:
+        self._remove_registered_item(registry, gid)
+        registry[gid] = item
+        self._ax.addItem(item)
+        return item
+
+    def _remove_registered_item(self, registry: dict[str, ty.Any], gid: str) -> None:
         existing = registry.pop(gid, None)
         if isinstance(existing, list):
             for child in existing:
                 self._ax.removeItem(child)
         elif existing is not None:
             self._ax.removeItem(existing)
-        registry[gid] = item
-        self._ax.addItem(item)
-        return item
 
     def remove_gid(self, gid: str) -> None:
         """Remove any item registered under the given gid."""
-        item = self._plot_items.pop(gid, None)
-        if item is not None:
-            self._ax.removeItem(item)
-        item = self._annotation_items.pop(gid, None)
-        if isinstance(item, list):
-            for child in item:
-                self._ax.removeItem(child)
-        elif item is not None:
-            self._ax.removeItem(item)
+        self._remove_registered_item(self._plot_items, gid)
+        self._remove_registered_item(self._annotation_items, gid)
         patch = self._patch_items.pop(gid, None)
         if patch is not None:
             self._ax.removeItem(patch.item)
@@ -371,16 +403,24 @@ class PyQtGraphCanvas(pg.PlotWidget):
         gid: str = "line",
         width: float = 1.0,
         zorder: int = 0,
-    ):
+        *,
+        style: str | None = None,
+        opacity: float = 1.0,
+    ) -> pg.PlotDataItem:
         """Add another line to the plot."""
         item = self._plot_items.get(gid)
-        if isinstance(item, pg.PlotDataItem):
-            item.setData(x=np.asarray(x), y=np.asarray(y), pen=_mk_pen(color, width))
-            item.setZValue(zorder)
-            return item
-        item = pg.PlotDataItem(x=np.asarray(x), y=np.asarray(y), pen=_mk_pen(color, width))
+        x, y = np.asarray(x), np.asarray(y)
+        if x.ndim != 1 or x.shape != y.shape:
+            raise ValueError("Provide equally sized x and y vectors.")  # noqa: TRY003
+        options = {"x": x, "y": y, "pen": _mk_pen(color, width, style)}
+        if not isinstance(item, pg.PlotDataItem):
+            item = pg.PlotDataItem(**options)
+            self._add_or_replace_item(self._plot_items, gid, item)
+        else:
+            item.setData(**options)
         item.setZValue(zorder)
-        return self._add_or_replace_item(self._plot_items, gid, item)
+        item.setOpacity(opacity)
+        return item
 
     def plot_1d_remove(self, gid: str) -> None:
         """Remove a line by gid."""
@@ -430,27 +470,44 @@ class PyQtGraphCanvas(pg.PlotWidget):
         *,
         gid: str | None = None,
         color: ty.Any = "w",
-        size: float = 5,
+        size: float | ArrayLike = 5,
         marker: str = "o",
+        width: float = 1.0,
+        edge_color: ty.Any = None,
+        opacity: float = 1.0,
+        zorder: int = 0,
         **kwargs: ty.Any,
-    ):
+    ) -> pg.ScatterPlotItem:
         """Plot scatter data."""
         gid = gid or self._scatter_gid
-        colors = _expand_colors(color, len(x))
+        x, y = np.asarray(x), np.asarray(y)
+        if x.ndim != 1 or x.shape != y.shape:
+            raise ValueError("Provide equally sized x and y vectors.")  # noqa: TRY003
+        if np.shape(size) not in ((), x.shape):
+            raise ValueError("Provide one size or one size per point.")  # noqa: TRY003
+        brush = pg.mkBrush(color) if _is_single_color(color) else [pg.mkBrush(c) for c in _expand_colors(color, len(x))]
+        outline = color if edge_color is None else edge_color
+        if _is_single_color(outline):
+            pen = pg.mkPen(outline, width=width)
+        else:
+            pen = [pg.mkPen(c, width=width) for c in _expand_colors(outline, len(x))]
         options = {
-            "x": np.asarray(x),
-            "y": np.asarray(y),
-            "pen": [pg.mkPen(value, width=kwargs.get("width", 1.0)) for value in colors],
-            "brush": [pg.mkBrush(value) for value in colors],
+            "x": x,
+            "y": y,
+            "pen": pen,
+            "brush": brush,
             "size": size,
             "symbol": _normalize_marker(marker),
         }
         item = self._plot_items.get(gid)
-        if isinstance(item, pg.ScatterPlotItem):
+        if not isinstance(item, pg.ScatterPlotItem):
+            item = pg.ScatterPlotItem(**options)
+            self._add_or_replace_item(self._plot_items, gid, item)
+        else:
             item.setData(**options)
-            return item
-        item = pg.ScatterPlotItem(**options)
-        return self._add_or_replace_item(self._plot_items, gid, item)
+        item.setOpacity(opacity)
+        item.setZValue(zorder)
+        return item
 
     def update_scatter(self, x: np.ndarray, y: np.ndarray, *, gid: str | None = None, **kwargs: ty.Any) -> None:
         """Update scatter data."""
@@ -460,15 +517,28 @@ class PyQtGraphCanvas(pg.PlotWidget):
             raise AttributeError(f"No scatter registered for gid={gid!r}")  # noqa: TRY003
         item.setData(x=np.asarray(x), y=np.asarray(y), size=kwargs.get("size", item.opts.get("size", 5)))
 
-    def imshow(self, image: np.ndarray, *, gid: str | None = None, auto_levels: bool = True, **kwargs: ty.Any):
+    def imshow(
+        self,
+        image: np.ndarray,
+        *,
+        gid: str | None = None,
+        auto_levels: bool = True,
+        cmap: str | pg.ColorMap | None = None,
+        **kwargs: ty.Any,
+    ) -> pg.ImageItem:
         """Display image data."""
         gid = gid or self._image_gid
+        if isinstance(cmap, str):
+            cmap = pg.colormap.get(cmap)
         item = self._plot_items.get(gid)
         if not isinstance(item, pg.ImageItem):
-            item = pg.ImageItem()
-            item.setZValue(kwargs.get("zorder", -100))
+            item = pg.ImageItem(axisOrder="col-major")
+            item.setZValue(-100)
             self._add_or_replace_item(self._plot_items, gid, item)
         item.setImage(_coerce_image(image), autoLevels=auto_levels)
+        item.setZValue(kwargs.get("zorder", item.zValue()))
+        if cmap is not None:
+            item.setColorMap(cmap)
         item.setOpacity(kwargs.get("opacity", 1.0))
         if "levels" in kwargs and kwargs["levels"] is not None:
             item.setLevels(kwargs["levels"])
@@ -477,6 +547,133 @@ class PyQtGraphCanvas(pg.PlotWidget):
         self.getViewBox().setAspectLocked(kwargs.get("aspect", "equal") == "equal")
         self._ax.enableAutoRange()
         return item
+
+    def plot_bar(
+        self,
+        x: ArrayLike,
+        height: ArrayLike,
+        *,
+        gid: str,
+        width: ArrayLike = 0.8,
+        bottom: ArrayLike = 0.0,
+        color: ty.Any = None,
+        edge_color: ty.Any = None,
+        opacity: float = 1.0,
+        zorder: int = 0,
+    ) -> pg.BarGraphItem:
+        """Draw vertical bars centered at x, starting at bottom."""
+        x = np.atleast_1d(x)
+        if x.ndim != 1:
+            raise ValueError("Bar centers must be a scalar or vector.")  # noqa: TRY003
+        item = pg.BarGraphItem(
+            x=x,
+            height=np.broadcast_to(height, x.shape),
+            y0=np.broadcast_to(bottom, x.shape),
+            width=np.broadcast_to(width, x.shape),
+            brush=_mk_brush(CANVAS.as_hex("line") if color is None else color),
+            pen=pg.mkPen(edge_color),
+        )
+        item.setOpacity(opacity)
+        item.setZValue(zorder)
+        return self._add_or_replace_item(self._plot_items, gid, item)
+
+    def plot_histogram(
+        self,
+        values: ArrayLike,
+        *,
+        gid: str,
+        bins: int | str | ArrayLike = 10,
+        value_range: tuple[float, float] | None = None,
+        density: bool = False,
+        weights: ArrayLike | None = None,
+        **style: ty.Any,
+    ) -> pg.BarGraphItem:
+        """Bin values with NumPy and draw bars matching the bin edges."""
+        heights, edges = np.histogram(values, bins=bins, range=value_range, density=density, weights=weights)
+        widths = np.diff(edges)
+        return self.plot_bar(edges[:-1] + widths / 2, heights, gid=gid, width=widths, **style)
+
+    def plot_step(
+        self,
+        x: ArrayLike,
+        y: ArrayLike,
+        *,
+        gid: str,
+        where: ty.Literal["pre", "post", "edges"] = "post",
+        color: ty.Any = None,
+        width: float = 1.0,
+        style: str | None = None,
+        opacity: float = 1.0,
+        zorder: int = 0,
+    ) -> pg.PlotCurveItem:
+        """Draw a staircase. In edges mode, x contains one more value than y."""
+        modes = {"pre": "left", "post": "right", "edges": "center"}
+        if where not in modes:
+            raise ValueError("where must be 'pre', 'post', or 'edges'.")  # noqa: TRY003
+        x, y = np.asarray(x), np.asarray(y)
+        if x.ndim != 1 or y.ndim != 1 or x.size != y.size + (where == "edges"):
+            raise ValueError("x and y must match in length, with one extra x edge in edges mode.")  # noqa: TRY003
+        pen = _mk_pen(CANVAS.as_hex("line") if color is None else color, width, style)
+        item = pg.PlotCurveItem(x=x, y=y, pen=pen, stepMode=modes[where])
+        item.setOpacity(opacity)
+        item.setZValue(zorder)
+        return self._add_or_replace_item(self._plot_items, gid, item)
+
+    def plot_fill_between(
+        self,
+        x: ArrayLike,
+        y1: ArrayLike,
+        y2: ArrayLike,
+        *,
+        gid: str,
+        color: ty.Any = None,
+        edge_color: ty.Any = None,
+        opacity: float = 0.25,
+        zorder: int = -1,
+    ) -> pg.FillBetweenItem:
+        """Fill between two curves or scalar boundaries at x."""
+        x = np.asarray(x)
+        lower = pg.PlotCurveItem(x, np.broadcast_to(y1, x.shape))
+        upper = pg.PlotCurveItem(x, np.broadcast_to(y2, x.shape))
+        brush = _mk_brush(CANVAS.as_hex("line") if color is None else color)
+        item = pg.FillBetweenItem(lower, upper, brush=brush, pen=edge_color)
+        item.setOpacity(opacity)
+        item.setZValue(zorder)
+        return self._add_or_replace_item(self._plot_items, gid, item)
+
+    def plot_errorbar(
+        self,
+        x: ArrayLike,
+        y: ArrayLike,
+        *,
+        gid: str,
+        xerr: ArrayLike | None = None,
+        yerr: ArrayLike | None = None,
+        cap_width: float | None = None,
+        color: ty.Any = None,
+        width: float = 1.0,
+        opacity: float = 1.0,
+        zorder: int = 0,
+    ) -> pg.ErrorBarItem:
+        """Draw error bars from symmetric errors or pairs of lower and upper errors."""
+        x, y = np.asarray(x), np.asarray(y)
+        if x.ndim != 1 or x.shape != y.shape or (xerr is None and yerr is None):
+            raise ValueError("Provide equally sized x and y vectors and at least one of xerr or yerr.")  # noqa: TRY003
+        left, right = _error_bounds(xerr, x.size)
+        bottom, top = _error_bounds(yerr, x.size)
+        item = pg.ErrorBarItem(
+            x=x,
+            y=y,
+            left=left,
+            right=right,
+            bottom=bottom,
+            top=top,
+            beam=cap_width,
+            pen=_mk_pen(CANVAS.as_hex("line") if color is None else color, width),
+        )
+        item.setOpacity(opacity)
+        item.setZValue(zorder)
+        return self._add_or_replace_item(self._plot_items, gid, item)
 
     def update_image(self, image: np.ndarray, **kwargs: ty.Any) -> None:
         """Update image data."""
@@ -637,13 +834,27 @@ class PyQtGraphCanvas(pg.PlotWidget):
 
 
 class _BasePyQtGraphView(ViewBase):
-    """Common base class for pyqtgraph-backed views."""
+    """Common base class for pyqtgraph-backed views.
 
-    def __init__(self, parent: QWidget, *args: ty.Any, **kwargs: ty.Any):
+    Pass ``show_toolbar=True`` to add controls around the canvas in ``widget``.
+    ``figure`` provides direct access to the canvas in both modes.
+    """
+
+    def __init__(
+        self,
+        parent: QWidget | None,
+        *args: ty.Any,
+        show_toolbar: bool = False,
+        **kwargs: ty.Any,
+    ) -> None:
         super().__init__(parent, *args, **kwargs)
         self.PLOT_ID = get_short_hash()
         self.figure = PyQtGraphCanvas(parent, title=self.title, x_label=self.x_label or "", y_label=self.y_label or "")
-        self.widget = self.figure
+        self.widget: QWidget = self.figure
+        if show_toolbar:
+            from qtextraplot._pyqtgraph.panel import PlotPanel
+
+            self.widget = PlotPanel(self.figure, parent)
 
     def unregister(self):
         """Compatibility hook."""
@@ -751,158 +962,217 @@ class _BasePyQtGraphView(ViewBase):
 
 
 class ViewPyQtGraphCanvas(_BasePyQtGraphView):
-    """Universal PyQtGraph view that can mix lines, scatter, and images."""
+    """Combine differently styled plot types on one set of axes."""
 
     PLOT_TYPE = "mixed"
 
-    def __init__(self, parent: QWidget, *args: ty.Any, **kwargs: ty.Any):
+    def __init__(self, parent: QWidget | None = None, *args: ty.Any, **kwargs: ty.Any) -> None:
         super().__init__(parent, *args, **kwargs)
-        self._items_state: dict[str, dict[str, ty.Any]] = {}
+        self._items_state: dict[str, tuple[ty.Callable[..., QGraphicsItem], dict[str, ty.Any]]] = {}
 
-    def _store_item_state(self, gid: str, kind: str, **kwargs: ty.Any) -> None:
-        """Persist item state so the canvas can be reconstructed after reset."""
-        self._items_state[gid] = {"kind": kind, **kwargs}
+    def set_labels(self, **kwargs: ty.Any) -> None:
+        """Set axis labels immediately without rebuilding any items."""
+        super().set_labels(**kwargs)
+        self._sync_labels()
 
-    def _drop_item_state(self, gid: str) -> None:
-        """Remove stored state for an item."""
-        self._items_state.pop(gid, None)
+    def _draw_item(
+        self,
+        draw: ty.Callable[..., _PlotItem],
+        gid: str,
+        repaint: bool,
+        **options: ty.Any,
+    ) -> _PlotItem:
+        with QMutexLocker(MUTEX):
+            labels = {key: options.pop(key) for key in ("x_label", "y_label", "z_label") if key in options}
+            item = draw(gid=gid, **options)
+            canvas = self.figure
+            other_registry = canvas._annotation_items if canvas._plot_items.get(gid) is item else canvas._plot_items
+            canvas._remove_registered_item(other_registry, gid)
+            if labels:
+                self.set_labels(**labels)
+            self._items_state[gid] = (draw, options)
+            self.figure.repaint(repaint)
+        return item
 
-    def _rebuild_items(self) -> None:
-        """Recreate all stored items."""
-        states = list(self._items_state.items())
-        self.figure.clear()
-        for gid, state in states:
-            kind = state["kind"]
-            params = {key: value for key, value in state.items() if key != "kind"}
-            if kind == "line":
-                self.figure.plot_1d_add(gid=gid, **params)
-            elif kind == "scatter":
-                self.figure.plot_scatter(gid=gid, **params)
-            elif kind == "image":
-                self.figure.imshow(gid=gid, **params)
-            elif kind == "centroids":
-                self.figure.plot_1d_centroid(gid=gid, **params)
-            elif kind == "vline":
-                self.figure.plot_add_vline(gid=gid, **params)
-            elif kind == "hline":
-                self.figure.plot_add_hline(gid=gid, **params)
-            elif kind == "infline":
-                self.figure.plot_add_infline(gid=gid, **params)
+    def get_item(self, gid: str) -> QGraphicsItem | None:
+        """Return a registered plot or single annotation, or None if it is absent."""
+        item = self.figure._plot_items.get(gid, self.figure._annotation_items.get(gid))
+        return item if isinstance(item, QGraphicsItem) else None
+
+    def update_item(self, gid: str, *, repaint: bool = True, **changes: ty.Any) -> QGraphicsItem:
+        """Update a registered plot or annotation, keeping options omitted from changes.
+
+        Returns the current native item, which may be a replacement.
+        """
+        draw, options = self._items_state[gid]
+        return self._draw_item(draw, gid, repaint, **(options | changes))
 
     def plot(
         self,
-        x,
-        y,
+        x: ArrayLike,
+        y: ArrayLike | None = None,
         repaint: bool = True,
         forced_kwargs: dict | None = None,
         gid: str = "__base__",
         **kwargs: ty.Any,
-    ) -> None:
-        """Plot or replace a line item without clearing other items."""
-        del forced_kwargs
-        with QMutexLocker(MUTEX):
-            self.set_labels(**kwargs)
-            self._sync_labels()
-            plot_kwargs = dict(kwargs)
-            color = plot_kwargs.pop("color", "w")
-            width = plot_kwargs.pop("width", 1.0)
-            zorder = plot_kwargs.pop("zorder", 0)
-            x_array = np.asarray(x)
-            y_array = np.asarray(y)
-            self.figure.plot_1d_add(x_array, y_array, gid=gid, color=color, width=width, zorder=zorder)
-            self.figure.set_xy_line_limits()
-            self.figure.repaint(repaint)
-            self._store_item_state(
-                gid,
-                "line",
-                x=x_array,
-                y=y_array,
-                color=color,
-                width=width,
-                zorder=zorder,
-            )
+    ) -> pg.PlotDataItem:
+        """Draw a line with color, width, style, opacity, and zorder options.
+
+        Pass a single sequence to plot it against its zero-based index.
+        """
+        kwargs.update(forced_kwargs or {})
+        if y is None:
+            y = np.asarray(x)
+            x = np.arange(y.size)
+        keys = ("color", "width", "style", "opacity", "zorder", "x_label", "y_label")
+        options = {key: kwargs[key] for key in keys if key in kwargs}
+        options.setdefault("color", CANVAS.as_hex("line"))
+        item = self._draw_item(
+            self.figure.plot_1d_add,
+            gid,
+            repaint,
+            x=np.asarray(x),
+            y=np.asarray(y),
+            **options,
+        )
+        self.figure.set_xy_line_limits()
+        return item
+
+    def update(self, x: ArrayLike, y: ArrayLike, repaint: bool = True, **kwargs: ty.Any) -> pg.PlotDataItem:
+        """Update an existing line by gid and retain its styling."""
+        gid = kwargs.pop("gid", "__base__")
+        draw, options = self._items_state[gid]
+        if draw != self.figure.plot_1d_add:
+            raise TypeError(f"Item {gid!r} is not a line. Use update_item for other plot types.")  # noqa: TRY003
+        return self._draw_item(
+            self.figure.plot_1d_add,
+            gid,
+            repaint,
+            **(options | kwargs | {"x": np.asarray(x), "y": np.asarray(y)}),
+        )
 
     def scatter(
         self,
-        x,
-        y,
+        x: ArrayLike,
+        y: ArrayLike,
         repaint: bool = True,
         gid: str = "__scatter__",
         **kwargs: ty.Any,
-    ) -> None:
-        """Plot or replace a scatter item without clearing other items."""
-        with QMutexLocker(MUTEX):
-            self.set_labels(**kwargs)
-            self._sync_labels()
-            plot_kwargs = dict(kwargs)
-            color = plot_kwargs.pop("color", "w")
-            size = plot_kwargs.pop("size", 5)
-            marker = plot_kwargs.pop("marker", "o")
-            width = plot_kwargs.pop("width", 1.0)
-            x_array = np.asarray(x)
-            y_array = np.asarray(y)
-            self.figure.plot_scatter(x_array, y_array, gid=gid, color=color, size=size, marker=marker, width=width)
-            self.figure.repaint(repaint)
-            self._store_item_state(
-                gid,
-                "scatter",
-                x=x_array,
-                y=y_array,
-                color=color,
-                size=size,
-                marker=marker,
-                width=width,
-            )
+    ) -> pg.ScatterPlotItem:
+        """Draw points with scalar or per-point colors and sizes, plus marker and edge options."""
+        kwargs.setdefault("color", CANVAS.as_hex("scatter"))
+        return self._draw_item(self.figure.plot_scatter, gid, repaint, x=np.asarray(x), y=np.asarray(y), **kwargs)
 
-    def imshow(self, image: np.ndarray, repaint: bool = True, gid: str = "__image__", **kwargs: ty.Any) -> None:
-        """Plot or replace an image item without clearing other items."""
-        with QMutexLocker(MUTEX):
-            self.set_labels(**kwargs)
-            self._sync_labels()
-            plot_kwargs = dict(kwargs)
-            image_array = np.asarray(image)
-            self.figure.imshow(image_array, gid=gid, **plot_kwargs)
-            self.figure.repaint(repaint)
-            self._store_item_state(gid, "image", image=image_array, **plot_kwargs)
+    def imshow(
+        self,
+        image: ArrayLike,
+        repaint: bool = True,
+        gid: str = "__image__",
+        **kwargs: ty.Any,
+    ) -> pg.ImageItem:
+        """Draw an image with optional cmap, levels, opacity, rect, and aspect."""
+        return self._draw_item(self.figure.imshow, gid, repaint, image=np.asarray(image), **kwargs)
+
+    def bar(
+        self,
+        x: ArrayLike,
+        height: ArrayLike,
+        *,
+        gid: str = "bar",
+        repaint: bool = True,
+        **options: ty.Any,
+    ) -> pg.BarGraphItem:
+        """Draw bars centered at x. Customize width, bottom, color, edge_color, opacity, or zorder."""
+        return self._draw_item(self.figure.plot_bar, gid, repaint, x=x, height=height, **options)
+
+    def hist(
+        self,
+        values: ArrayLike,
+        *,
+        bins: int | str | ArrayLike = 10,
+        gid: str = "hist",
+        repaint: bool = True,
+        **options: ty.Any,
+    ) -> pg.BarGraphItem:
+        """Draw a histogram with bins, value_range, density, weights, and bar styling."""
+        return self._draw_item(self.figure.plot_histogram, gid, repaint, values=values, bins=bins, **options)
+
+    def step(
+        self,
+        x: ArrayLike,
+        y: ArrayLike,
+        *,
+        where: ty.Literal["pre", "post", "edges"] = "post",
+        gid: str = "step",
+        repaint: bool = True,
+        **options: ty.Any,
+    ) -> pg.PlotCurveItem:
+        """Draw a step plot with where='pre', 'post', or 'edges' and line styling."""
+        return self._draw_item(self.figure.plot_step, gid, repaint, x=x, y=y, where=where, **options)
+
+    def fill_between(
+        self,
+        x: ArrayLike,
+        y1: ArrayLike,
+        y2: ArrayLike,
+        *,
+        gid: str = "band",
+        repaint: bool = True,
+        **options: ty.Any,
+    ) -> pg.FillBetweenItem:
+        """Shade between two curves or scalar boundaries with color, edge_color, opacity, and zorder."""
+        return self._draw_item(self.figure.plot_fill_between, gid, repaint, x=x, y1=y1, y2=y2, **options)
+
+    def errorbar(
+        self,
+        x: ArrayLike,
+        y: ArrayLike,
+        *,
+        xerr: ArrayLike | None = None,
+        yerr: ArrayLike | None = None,
+        gid: str = "errorbar",
+        repaint: bool = True,
+        **options: ty.Any,
+    ) -> pg.ErrorBarItem:
+        """Draw error bars. Pass a scalar, a vector, or a pair of lower and upper error vectors."""
+        return self._draw_item(self.figure.plot_errorbar, gid, repaint, x=x, y=y, xerr=xerr, yerr=yerr, **options)
 
     def add_line(
         self,
-        x,
-        y,
+        x: ArrayLike,
+        y: ArrayLike,
         color: str = "r",
         gid: str = "gid",
         zorder: int = 5,
         repaint: bool = True,
         label: str = "",
-    ):
+    ) -> pg.PlotDataItem:
         """Add a secondary line."""
-        del label
-        self.plot(x, y, repaint=repaint, gid=gid, color=color, zorder=zorder)
+        return self.plot(x, y, repaint=repaint, gid=gid, color=color, zorder=zorder)
 
-    def add_centroids(self, x: np.ndarray, y: np.ndarray, gid: str, repaint: bool = True):
+    def add_centroids(self, x: np.ndarray, y: np.ndarray, gid: str, repaint: bool = True) -> pg.ScatterPlotItem:
         """Add centroid markers."""
-        with QMutexLocker(MUTEX):
-            x_array = np.asarray(x)
-            y_array = np.asarray(y)
-            self.figure.plot_1d_centroid(x_array, y_array, gid=gid)
-            self.figure.repaint(repaint)
-            self._store_item_state(gid, "centroids", x=x_array, y=y_array)
+        return self._draw_item(self.figure.plot_1d_centroid, gid, repaint, x=np.asarray(x), y=np.asarray(y))
 
-    def add_vline(self, xpos: float = 0, gid: str = "ax_vline", repaint: bool = True, **kwargs: ty.Any):
+    def add_vline(
+        self,
+        xpos: float = 0,
+        gid: str = "ax_vline",
+        repaint: bool = True,
+        **kwargs: ty.Any,
+    ) -> pg.InfiniteLine:
         """Add a vertical annotation."""
-        with QMutexLocker(MUTEX):
-            self.figure.remove_gid(gid)
-            self.figure.plot_add_vline(xpos=xpos, gid=gid, **kwargs)
-            self.figure.repaint(repaint)
-            self._store_item_state(gid, "vline", xpos=xpos, **kwargs)
+        return self._draw_item(self.figure.plot_add_vline, gid, repaint, xpos=xpos, **kwargs)
 
-    def add_hline(self, ypos: float = 0, gid: str = "ax_hline", repaint: bool = True, **kwargs: ty.Any):
+    def add_hline(
+        self,
+        ypos: float = 0,
+        gid: str = "ax_hline",
+        repaint: bool = True,
+        **kwargs: ty.Any,
+    ) -> pg.InfiniteLine:
         """Add a horizontal annotation."""
-        with QMutexLocker(MUTEX):
-            self.figure.remove_gid(gid)
-            self.figure.plot_add_hline(ypos=ypos, gid=gid, **kwargs)
-            self.figure.repaint(repaint)
-            self._store_item_state(gid, "hline", ypos=ypos, **kwargs)
+        return self._draw_item(self.figure.plot_add_hline, gid, repaint, ypos=ypos, **kwargs)
 
     def add_infline(
         self,
@@ -912,18 +1182,20 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         gid: str = "infline",
         repaint: bool = True,
         **kwargs: ty.Any,
-    ) -> None:
+    ) -> pg.InfiniteLine:
         """Add a generic infinite line annotation."""
-        with QMutexLocker(MUTEX):
-            self.figure.remove_gid(gid)
-            self.figure.plot_add_infline(pos=pos, angle=angle, gid=gid, **kwargs)
-            self.figure.repaint(repaint)
-            self._store_item_state(gid, "infline", pos=pos, angle=angle, **kwargs)
+        return self._draw_item(self.figure.plot_add_infline, gid, repaint, pos=pos, angle=angle, **kwargs)
 
-    def remove_gid(self, gid: str, repaint: bool = True):
-        """Remove any plotted item or annotation."""
+    def remove_gid(self, gid: str, repaint: bool = True) -> None:
+        """Remove an item by gid and discard its stored options."""
         self.figure.remove_gid(gid)
-        self._drop_item_state(gid)
+        self._items_state.pop(gid, None)
+        self.figure.repaint(repaint)
+
+    def remove_line(self, gid: str, repaint: bool = True) -> None:
+        """Remove a line and reset the plot limits."""
+        self.remove_gid(gid, repaint=False)
+        self.figure.set_xy_line_limits()
         self.figure.repaint(repaint)
 
     def clear(self) -> None:
@@ -933,10 +1205,13 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         self.figure.clear()
         self.figure.PLOT_TYPE = None
 
-    def reset(self):
-        """Rebuild the full mixed canvas from stored item state."""
-        self._rebuild_items()
-        self.figure.repaint(True)
+    def reset(self) -> None:
+        """Rebuild the registered items from their most recent plotting options."""
+        with QMutexLocker(MUTEX):
+            self.figure.clear()
+            for gid, (draw, options) in self._items_state.items():
+                draw(gid=gid, **options)
+            self.figure.repaint(True)
 
 
 class ViewPyQtGraphLine(_BasePyQtGraphView):

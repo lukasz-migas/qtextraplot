@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pytest
-from qtpy.QtCore import QPoint, Qt
-from qtpy.QtWidgets import QWidget
+from pytestqt.qtbot import QtBot
+from qtpy.QtCore import QEvent, QPoint, QPointF, Qt
+from qtpy.QtGui import QImage
+from qtpy.QtWidgets import QApplication, QFileDialog, QLabel, QToolBar, QWidget
 
 from qtextraplot.config import CANVAS
 
@@ -183,3 +187,121 @@ def test_canvas_emits_range_changes_and_updates_theme(qtbot):
         assert view.figure.backgroundBrush().color().name() == "#000000"
     finally:
         CANVAS.theme = previous_theme
+
+
+def test_toolbar_navigates_without_changing_bare_canvas_api(qtbot: QtBot) -> None:
+    bare = ViewPyQtGraphCanvas(None)
+    qtbot.addWidget(bare.widget)
+    assert bare.widget is bare.figure
+
+    view = ViewPyQtGraphCanvas(None, show_toolbar=True)
+    qtbot.addWidget(view.widget)
+    view.widget.resize(800, 480)
+    view.widget.show()
+    view.plot(np.arange(10), np.arange(10), color="blue")
+    toolbar = view.widget.findChild(QToolBar)
+    actions = {action.text(): action for action in toolbar.actions()}
+    box_zoom = toolbar.widgetForAction(actions["Box zoom"])
+    box_zoom.setFocus()
+    qtbot.keyClick(box_zoom, Qt.Key.Key_Space)
+    assert view.figure.getViewBox().getState()["mouseMode"] == pg.ViewBox.RectMode
+    assert actions["Box zoom"].isChecked()
+    assert not actions["Pan"].isChecked()
+
+    actions["Pan"].trigger()
+    assert view.figure.getViewBox().getState()["mouseMode"] == pg.ViewBox.PanMode
+    actions["Grid"].trigger()
+    assert not view.figure.x_axis.grid
+    assert not view.figure.y_axis.grid
+    actions["Grid"].trigger()
+    assert view.figure.x_axis.grid
+    assert view.figure.y_axis.grid
+
+    view.set_xylim(3, 5, 3, 5)
+    actions["Fit"].trigger()
+    qtbot.waitUntil(lambda: view.get_xlim()[1] >= 9 and view.get_ylim()[1] >= 9)
+
+
+def test_toolbar_tracks_pointer_without_adding_plot_data(qtbot: QtBot) -> None:
+    view = ViewPyQtGraphCanvas(None, show_toolbar=True)
+    qtbot.addWidget(view.widget)
+    view.widget.resize(800, 480)
+    view.widget.show()
+    view.plot(np.arange(10), np.arange(10), color="blue")
+    canvas = view.figure
+    panel = view.widget
+    toolbar = panel.findChild(QToolBar)
+    coordinates = panel.findChild(QLabel)
+    action = next(action for action in toolbar.actions() if action.text() == "Crosshair")
+    action.trigger()
+    view_box = canvas.getViewBox()
+    qtbot.waitUntil(lambda: view.get_xlim()[1] >= 9 and view.get_ylim()[1] >= 9)
+    position = view_box.mapViewToScene(QPointF(3, 4))
+    canvas.scene().sigMouseMoved.emit(position)
+    assert coordinates.text().split() == ["X:", "3", "Y:", "4"]
+    assert panel._vertical.value() == pytest.approx(3)
+    assert panel._horizontal.value() == pytest.approx(4)
+    assert panel._vertical.isVisible() and panel._horizontal.isVisible()
+    assert view_box.addedItems == [canvas._plot_items["__base__"]]
+
+    QApplication.sendEvent(canvas.viewport(), QEvent(QEvent.Type.Leave))
+    assert coordinates.text().split() == ["X:", "-", "Y:", "-"]
+    assert not panel._vertical.isVisible() and not panel._horizontal.isVisible()
+
+    view.clear()
+    view.plot(np.arange(10), np.arange(10), color="blue")
+    canvas.scene().sigMouseMoved.emit(view_box.mapViewToScene(QPointF(3, 4)))
+    assert panel._vertical.isVisible() and panel._horizontal.isVisible()
+
+
+def test_toolbar_exports_canvas_image(qtbot: QtBot, monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    view = ViewPyQtGraphLine(None, show_toolbar=True)
+    qtbot.addWidget(view.widget)
+    view.widget.resize(800, 480)
+    view.widget.show()
+    view.plot(np.arange(10), np.arange(10), color="blue")
+    toolbar = view.widget.findChild(QToolBar)
+    actions = {action.text(): action for action in toolbar.actions()}
+
+    actions["Copy image"].trigger()
+    assert QApplication.clipboard().pixmap().deviceIndependentSize() == view.figure.size()
+
+    path = tmp_path / "figure.png"
+    monkeypatch.setattr(QFileDialog, "exec", lambda self: QFileDialog.DialogCode.Accepted)
+    monkeypatch.setattr(QFileDialog, "selectedFiles", lambda self: [str(path)])
+    actions["Save image..."].trigger()
+    image = QImage(str(path))
+    assert not image.isNull()
+    assert image.width() == view.figure.width() * view.figure.devicePixelRatioF()
+    assert image.height() == view.figure.height() * view.figure.devicePixelRatioF()
+
+
+def test_canvas_legend_replaces_entries_and_can_be_recreated(qtbot: QtBot) -> None:
+    view = ViewPyQtGraphCanvas(None)
+    qtbot.addWidget(view.widget)
+    canvas = view.figure
+    canvas.set_legend([LegendEntry("First", "blue")])
+    canvas.set_legend([LegendEntry("Second", "red")], offset=(12, 12))
+    legend = canvas._legend
+    assert legend.scene() is canvas.scene()
+    assert legend.opts["offset"] == (12, 12)
+    assert [label.text for _, label in legend.items] == ["Second"]
+
+    previous_theme = CANVAS.theme
+    try:
+        for theme in ("light", "dark"):
+            CANVAS.theme = theme
+            color = pg.mkColor(CANVAS.as_hex("label"))
+            assert legend.labelTextColor() == color
+            assert color.name() in legend.items[0][1].item.toHtml()
+            assert legend.brush().color() == canvas.backgroundBrush().color()
+    finally:
+        CANVAS.theme = previous_theme
+
+    canvas.clear()
+    assert legend.scene() is None
+    canvas.set_legend([LegendEntry("Third", "green")])
+    assert canvas._legend.scene() is canvas.scene()
+    assert [label.text for _, label in canvas._legend.items] == ["Third"]
+    canvas.set_legend([])
+    assert canvas._legend is None
