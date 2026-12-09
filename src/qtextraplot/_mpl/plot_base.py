@@ -821,16 +821,19 @@ class PlotBase(QWidget):
         arrays=None,
         zoom_color: Qt.GlobalColor | None = None,
         as_image: bool = False,
+        allow_drag: bool = True,
         **kwargs,
-    ):
-        """Setup the new-style matplotlib zoom."""
+    ) -> None:
+        """Set up Matplotlib zoom and optionally allow right-button panning."""
         if callbacks is None:
             callbacks = {}
 
         if self.zoom:
-            connect(self.zoom.evt_pick, self.evt_pick.emit, state=False, silent=True)
+            self.zoom.disconnect_plot_events()
+            connect(self.zoom.evt_pick, self._forward_pick, state=False, silent=True)
             connect(self.zoom.evt_pressed, self.evt_pressed.emit, state=False, silent=True)
             connect(self.zoom.evt_released, self.evt_released.emit, state=False, silent=True)
+            connect(self.zoom.evt_double_click, self.evt_double_click.emit, state=False, silent=True)
             connect(self.zoom.evt_ctrl_changed, self.evt_ctrl_changed.emit, state=False, silent=True)
             connect(self.zoom.evt_ctrl_released, self.evt_ctrl_released.emit, state=False, silent=True)
             connect(self.zoom.evt_wheel, self.evt_wheel.emit, state=False, silent=True)
@@ -843,6 +846,7 @@ class PlotBase(QWidget):
                 arrays,
                 data_limits=data_limits,
                 allow_extraction=allow_extraction,
+                allow_drag=allow_drag,
                 callbacks=callbacks,
                 is_heatmap=is_heatmap,
                 is_joint=is_joint,
@@ -855,6 +859,7 @@ class PlotBase(QWidget):
                 figure,
                 data_limits=data_limits,
                 allow_extraction=allow_extraction,
+                allow_drag=allow_drag,
                 callbacks=callbacks,
                 is_heatmap=is_heatmap,
                 is_joint=is_joint,
@@ -862,7 +867,7 @@ class PlotBase(QWidget):
                 plot_id=self.plot_id,
                 zoom_color=zoom_color or self.zoom_color,
             )
-        connect(self.zoom.evt_pick, self.evt_pick.emit)
+        connect(self.zoom.evt_pick, self._forward_pick)
         connect(self.zoom.evt_move, self.evt_move.emit)
         connect(self.zoom.evt_pressed, self.evt_pressed.emit)
         connect(self.zoom.evt_released, self.evt_released.emit)
@@ -871,6 +876,9 @@ class PlotBase(QWidget):
         connect(self.zoom.evt_double_click, self.evt_double_click.emit)
         connect(self.zoom.evt_ctrl_changed, self.evt_ctrl_changed.emit)
         connect(self.zoom.evt_ctrl_double_click, self.evt_ctrl_double_click.emit)
+
+    def _forward_pick(self, _position: object) -> None:
+        self.evt_pick.emit()
 
     def update_extents(self, extents: list, obj=None, arrays=None):
         """Update plot extents."""
@@ -926,6 +934,8 @@ class PlotBase(QWidget):
 
     def clear(self):
         """Clear the plot and reset some of the parameters."""
+        if self.zoom is not None:
+            self.zoom.disconnect_plot_events()
         self._clear()
         self.figure.clear()
         self.zoom = None
@@ -1008,6 +1018,7 @@ class PlotBase(QWidget):
             [self.ax],
             data_limits=[extent],
             allow_extraction=kwargs.get("allow_extraction", True),
+            allow_drag=kwargs.get("allow_drag", True),
             callbacks=kwargs.get("callbacks", {}),
         )
 
@@ -1067,6 +1078,7 @@ class PlotBase(QWidget):
             [self.ax],
             data_limits=[extent],
             allow_extraction=kwargs.get("allow_extraction", True),
+            allow_drag=kwargs.get("allow_drag", True),
             callbacks=kwargs.get("callbacks", {}),
         )
 

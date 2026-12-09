@@ -3,23 +3,30 @@
 from __future__ import annotations
 
 from contextlib import suppress
+from math import ceil
+from typing import TYPE_CHECKING, Literal
 
 import matplotlib.pyplot as plt
 import numpy as np
 from koyo.system import IS_MAC
-from loguru import logger
-from matplotlib.backend_bases import MouseButton
+from matplotlib.backend_bases import KeyEvent, MouseButton, MouseEvent, PickEvent
 from matplotlib.legend import Legend
 from matplotlib.patches import Rectangle
 from matplotlib.text import Text
-from qtpy.QtCore import Qt, Signal
-from qtpy.QtGui import QColor, QCursor, QGuiApplication, QPen
-from qtpy.QtWidgets import QWidget
+from qtpy.QtCore import QEvent, QObject, Qt, QTimer, Signal
+from qtpy.QtGui import QColor, QKeyEvent, QMouseEvent, QPen
+from qtpy.QtWidgets import QApplication, QWidget
 
 from qtextraplot._mpl.gids import PlotIds
 from qtextraplot.utils.interaction import ExtractEvent, Polygon, get_center
 
-# TODO: add new class to handle return of extraction windows to enable better handling of different rois
+if TYPE_CHECKING:
+    from matplotlib.axes import Axes
+    from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg
+    from qtpy.QtGui import QPainter
+
+
+Bounds = tuple[float, float, float, float]
 
 
 def reset_visible(axes: plt.Axes) -> None:
@@ -31,7 +38,10 @@ def reset_visible(axes: plt.Axes) -> None:
 
 
 class MPLInteraction(QWidget):
-    """Improved matplotlib interaction."""
+    """Handle plot clicks, drag zoom, right-button pan, and Ctrl/Cmd selection.
+
+    Hold X or Alt to constrain a gesture to x, or Y or Shift to constrain it to y.
+    """
 
     # signals
     evt_key = Signal(str)
@@ -67,9 +77,8 @@ class MPLInteraction(QWidget):
         roi_shape: str = "rect",
     ):
         QWidget.__init__(self, parent)
-        self.axes = None
-        self.canvas = None
-        self.mpl_events = []
+        self.canvas: FigureCanvasQTAgg
+        self.mpl_events: list[int] = []
         self.plot_id = plot_id
         self.allow_extraction = allow_extraction
         self.allow_drag = allow_drag
@@ -83,39 +92,38 @@ class MPLInteraction(QWidget):
         self.axes, self._callbacks, data_limits = self.validate_input(axes, callbacks, data_limits)
 
         self.active = True  # for activation / deactivation
-        self.background = None
-        self.dragged = None
-        self._is_inside_axes = True
+        self.dragged: Text | Legend | Rectangle | None = None
+        self._drag_origin: tuple[float, float] | None = None
+        self._pan_origin: tuple[tuple[float, float], tuple[float, float]] | None = None
+        self._dragging = False
+        self._drag_motion: MouseEvent | None = None
+        self._overlay_visible = False
         self.prevent_sync_zoom = False
 
-        self.useblit = True
         self.valid_buttons = [MouseButton.LEFT]
 
         # flags
         self._trigger_extraction = False
-        self._is_label = False
-        self._is_legend = False
-        self._is_patch = False
         self._is_1d = True
 
         # events
         self.polygon = Polygon()
-        self._xy_press = []
-        self.evt_press = None
-        self.evt_release = None
+        self.evt_press: MouseEvent | None = None
         self.pick_pos = None
         self._ctrl_key = False
         self._alt_key = False
         self._shift_key = False
-        self._space_key = False
-        self._button_down = False
-        self._key_press = False
+        self._axis_keys: list[Literal["x", "y"]] = []
+        self._pending_point: tuple[MouseEvent, Bounds] | None = None
+        self._click_timer = QTimer(self)
+        self._click_timer.setSingleShot(True)
+        self._click_timer.timeout.connect(self._commit_point)
 
         self._color_normal = zoom_color  # Qt.black
         self._color_ctrl = Qt.red
 
-        self.bind_plot_events(axes)
         self.set_data_limits(data_limits)
+        self.bind_plot_events(self.axes)
 
     @staticmethod
     def validate_input(axes, callbacks, data_limits):
@@ -156,73 +164,73 @@ class MPLInteraction(QWidget):
         if data_limits is not None:
             self.set_data_limits(data_limits)
 
-    def on_pick(self, event):
-        """Store which text object was picked and were the pick event occurs."""
-        self._is_label = False
-        self._is_legend = False
-        self._is_patch = False
+    def on_pick(self, event: PickEvent) -> None:
+        """Track a draggable artist picked by a primary press on managed axes."""
+        mouse = event.mouseevent
+        if mouse.button != MouseButton.LEFT or mouse.dblclick or self.evt_press is not None or self.ignore(mouse):
+            return
+        self._sync_mouse_modifiers(mouse)
+        if (self._ctrl_key and self.allow_extraction) or (self.roi_shape == "poly" and self.lock):
+            return
+        artist = event.artist
+        if artist.axes is not None and artist.axes is not mouse.inaxes:
+            return
 
-        if isinstance(event.artist, Text):
-            self.dragged = event.artist
-            self.pick_pos = (event.mouseevent.xdata, event.mouseevent.ydata)
-            self._is_label = True
-        elif isinstance(event.artist, Legend):
-            self.dragged = event.artist
-            self._is_legend = True
-        elif isinstance(event.artist, Rectangle):
-            if event.artist.get_picker():
-                self.dragged = event.artist
-                self.pick_pos = (self.dragged.get_width() / 2, self.dragged.get_height() / 2)
-                self._is_patch = True
+        self.pick_pos = None
+        if isinstance(artist, Text):
+            self.dragged = artist
+            self.pick_pos = (mouse.xdata, mouse.ydata)
+        elif isinstance(artist, Legend):
+            self.dragged = artist
+        elif isinstance(artist, Rectangle) and artist.get_picker():
+            self.dragged = artist
+            self.pick_pos = (artist.get_width() / 2, artist.get_height() / 2)
         self.evt_pick.emit(self.pick_pos)
-        return True
 
-    def bind_plot_events(self, axes):
-        """Bind events."""
-        # remove any previous events connected to the canvas
-        if self.canvas is not axes[0].figure.canvas:
-            for event in self.mpl_events:
-                self.canvas.mpl_disconnect(event)
+    def bind_plot_events(self, axes: list[Axes]) -> None:
+        """Bind one set of interaction callbacks to the shared canvas."""
+        canvas = axes[0].figure.canvas
+        if any(ax.figure.canvas is not canvas for ax in axes):
+            raise ValueError("Interaction axes must share a canvas")  # noqa: TRY003
+        self.disconnect_plot_events()
+        self.axes = axes
+        self.canvas = canvas
+        callbacks = (
+            ("pick_event", self.on_pick),
+            ("scroll_event", self.on_wheel),
+            ("button_press_event", self.on_press),
+            ("button_release_event", self.on_release),
+            ("key_press_event", self.on_key_state),
+            ("key_release_event", self.on_key_state),
+            ("motion_notify_event", self.on_motion),
+        )
+        self.mpl_events = [canvas.mpl_connect(name, callback) for name, callback in callbacks]
+        canvas.installEventFilter(self)
 
-        for ax in axes:
-            self.canvas = ax.figure.canvas
-            # pick events
-            self.mpl_events.append(self.canvas.mpl_connect("pick_event", self.on_pick))
+    def disconnect_plot_events(self) -> None:
+        """Unbind canvas callbacks and discard any interaction in progress."""
+        if not self.mpl_events:
+            return
+        self._click_timer.stop()
+        self._pending_point = None
+        self._clear_gesture()
+        self.canvas.removeEventFilter(self)
+        for event_id in self.mpl_events:
+            self.canvas.mpl_disconnect(event_id)
+        self.mpl_events.clear()
 
-            # button events
-            self.mpl_events.append(self.canvas.mpl_connect("scroll_event", self.on_wheel))
-            self.mpl_events.append(self.canvas.mpl_connect("button_press_event", self.on_press))
-            self.mpl_events.append(self.canvas.mpl_connect("button_release_event", self.on_release))
-
-            # keyboard events
-            self.mpl_events.append(self.canvas.mpl_connect("key_press_event", self.on_key_state))
-            self.mpl_events.append(self.canvas.mpl_connect("key_release_event", self.on_key_state))
-
-            # enter events
-            self.mpl_events.append(self.canvas.mpl_connect("axes_enter_event", self.on_enter_axes))
-            self.mpl_events.append(self.canvas.mpl_connect("axes_leave_event", self.on_leave_axes))
-
-            # motion events
-            self.mpl_events.append(self.canvas.mpl_connect("motion_notify_event", self.on_key_state))
-            self.mpl_events.append(self.canvas.mpl_connect("motion_notify_event", self.on_motion))
-
-            # draw events
-            self.mpl_events.append(self.canvas.mpl_connect("draw_event", self.update_background))
-
-        # Pre-set keys
-        self._shift_key = False
-        self._ctrl_key = False
-        self._alt_key = False
-        self._key_press = False
-        self._trigger_extraction = False
-        self._button_down = False
+    def eventFilter(self, watched: QObject, event: QEvent) -> bool:
+        """Cancel an unfinished gesture when the canvas loses focus."""
+        if event.type() == QEvent.Type.FocusOut:
+            self._cancel_gesture()
+            self._axis_keys.clear()
+            self._set_modifiers(set())
+        return super().eventFilter(watched, event)
 
     @property
     def color(self) -> QColor:
-        """Return color based on whether the ctrl key is pressed."""
-        if self._ctrl_key and self.allow_extraction:
-            return self._color_ctrl
-        return self._color_normal
+        """Return the current selection color."""
+        return self._color_ctrl if self.is_extracting else self._color_normal
 
     @property
     def dpi_ratio(self) -> float:
@@ -237,285 +245,363 @@ class MPLInteraction(QWidget):
         """Returns if user is extracting data."""
         return self._trigger_extraction and self.allow_extraction
 
-    def on_enter_axes(self, evt):
-        """Flag that mouse has entered the axes."""
-        self._reset_keys()
-
-    def on_leave_axes(self, evt):
-        """Flag that mouse has left the axes."""
-        self._reset_keys()
-
-    def on_key_state(self, evt):
-        """Update state of the key."""
-        _modifiers = QGuiApplication.keyboardModifiers()
-
-        self._key_press = evt.key is not None
-        key = "" if evt.key is None else evt.key
-        ctrl_before = self._ctrl_key
-        self._ctrl_key = "control" in key if not IS_MAC else "cmd" in key  # use command key on mac
-        self._shift_key = "shift" in key
-        self._alt_key = "alt" in key
-        self._trigger_extraction = False
+    def on_key_state(self, evt: KeyEvent) -> None:
+        """Track key presses and releases independently of mouse motion."""
+        key = evt.key or ""
+        qt_event = evt.guiEvent
+        if isinstance(qt_event, QKeyEvent) and qt_event.isAutoRepeat():
+            return
+        keys = key.lower().split("+")
+        pressed = evt.name == "key_press_event"
+        previous_axis = self._get_axis_key()
+        modifiers = set(keys if pressed else keys[:-1])
+        if isinstance(qt_event, QKeyEvent):
+            modifiers.update(self._qt_modifiers(qt_event.modifiers()))
+            if not pressed:
+                modifiers.discard("ctrl" if keys[-1] == "control" else keys[-1])
+        self._set_modifiers(modifiers)
+        last_key = keys[-1]
+        if last_key in ("x", "y"):
+            if last_key in self._axis_keys:
+                self._axis_keys.remove(last_key)
+            if pressed:
+                self._axis_keys.append(last_key)
+        elif pressed and last_key == "escape":
+            self._cancel_gesture()
+        if self._drag_motion is not None and self._get_axis_key() != previous_axis:
+            self._update_drag(self._drag_motion)
         self.evt_key.emit(key)
+
+    def _set_modifiers(self, keys: set[str] | frozenset[str]) -> None:
+        ctrl_before = self._ctrl_key
+        self._ctrl_key = "cmd" in keys if IS_MAC else bool({"control", "ctrl"} & keys)
+        self._shift_key = "shift" in keys
+        self._alt_key = "alt" in keys
         if ctrl_before != self._ctrl_key:
             self.evt_ctrl_changed.emit(self._ctrl_key)
 
-    def _reset_keys(self):
-        """Utility function to reset keys whenever user enters/leaves the axes."""
-        self._shift_key = False
-        self._ctrl_key = False
-        self._alt_key = False
-        self._key_press = False
+    @staticmethod
+    def _qt_modifiers(flags: Qt.KeyboardModifier) -> set[str]:
+        return {
+            name
+            for flag, name in (
+                (Qt.KeyboardModifier.ControlModifier, "cmd" if IS_MAC else "ctrl"),
+                (Qt.KeyboardModifier.ShiftModifier, "shift"),
+                (Qt.KeyboardModifier.AltModifier, "alt"),
+            )
+            if flags & flag
+        }
+
+    def _sync_mouse_modifiers(self, evt: MouseEvent) -> None:
+        if isinstance(evt.guiEvent, QMouseEvent):
+            self._set_modifiers(self._qt_modifiers(evt.guiEvent.modifiers()))
+            return
+        modifiers = getattr(evt, "modifiers", None)
+        if modifiers is not None and (modifiers or evt.key is None):
+            self._set_modifiers(modifiers)
+        elif evt.key is not None:
+            self._set_modifiers(set(evt.key.lower().split("+")))
+
+    def _clear_gesture(self) -> None:
+        if self._pan_origin is not None:
+            self.evt_press.inaxes.end_pan()
+            self.canvas.unsetCursor()
+        self.evt_press = None
+        self.dragged = None
+        self._drag_origin = None
+        self._pan_origin = None
+        self._dragging = False
+        self._drag_motion = None
         self._trigger_extraction = False
+        self.drawRectangle(None)
 
-    def update_background(self, _evt):
-        """Force an update of the background."""
-        if self.useblit:
-            self.background = self.canvas.copy_from_bbox(self.canvas.figure.bbox)
+    def _cancel_gesture(self) -> None:
+        self._click_timer.stop()
+        self._pending_point = None
+        if self.evt_press is not None:
+            if self._pan_origin is not None:
+                ax = self.evt_press.inaxes
+                xlim, ylim = self._pan_origin
+                ax.set_xlim(xlim)
+                ax.set_ylim(ylim)
+                self.canvas.draw_idle()
+            elif self._dragging and self._drag_origin is not None:
+                self._set_artist_position(self._drag_origin)
+            self._clear_gesture()
+            self.evt_released.emit()
 
-    def ignore(self, evt):
-        """Check whether an event should be ignored."""
-        # If zoom-box is not active :
-        if not self.active:
-            return True
+    def _commit_point(self) -> None:
+        self._click_timer.stop()
+        pending = self._pending_point
+        self._pending_point = None
+        if pending is not None:
+            press, bounds = pending
+            self._emit_selection(press, bounds)
 
-        # If canvas was locked
-        if not self.canvas.widgetlock.available(self):
-            return True
+    def _emit_selection(self, press: MouseEvent, bounds: Bounds) -> None:
+        self.on_callback(*bounds, press)
+        self.canvas.draw_idle()
+        self.evt_ctrl_released.emit(bounds)
 
-        if self.valid_buttons is not None:
-            if evt.button in self.valid_buttons and not self._key_press:
-                pass
-            elif evt.button in self.valid_buttons and self._ctrl_key:
-                self._trigger_extraction = True
+    def ignore(self, evt: MouseEvent) -> bool:
+        """Check whether the canvas and event axes allow navigation."""
+        return (
+            not self.active
+            or not self.canvas.widgetlock.available(self)
+            or evt.inaxes not in self.axes
+            or not evt.inaxes.get_navigate()
+        )
+
+    def on_wheel(self, evt: MouseEvent, base_scale: float = 1.25) -> None:
+        """Zoom the hovered x-axis around the cursor."""
+        if self.ignore(evt) or self.evt_press is not None or self.lock or evt.xdata is None:
+            return
+        ax = evt.inaxes
+        if not ax.can_zoom() or evt.button not in ("up", "down"):
+            return
+
+        scale = 1 / base_scale if evt.button == "up" else base_scale
+        transform = ax.xaxis.get_transform()
+        current = ax.get_xlim()
+        left, right, center = transform.transform([*current, evt.xdata])
+        new_limits = transform.inverted().transform(center + scale * (np.array([left, right]) - center))
+        low, high = sorted(new_limits)
+        xmin, _, xmax, _ = ax.data_limits
+        lower, upper = sorted((xmin, xmax))
+        if lower < upper and high > lower and low < upper:
+            low, high = max(low, lower), min(high, upper)
+        limits = (high, low) if current[0] > current[1] else (low, high)
+        if low >= high or limits == current or not np.isfinite(limits).all():
+            return
+
+        self.evt_view_activate.emit(self.plot_id)
+        ax.set_xlim(limits)
+        self.canvas.draw_idle()
+        self.evt_wheel.emit()
+
+    def on_press(self, evt: MouseEvent) -> None:
+        """Start a gesture on the axes under an accepted button press."""
+        if self.evt_press is not None:
+            return
+        ax = evt.inaxes
+        if self.ignore(evt) or evt.xdata is None or evt.ydata is None:
+            self.dragged = None
+            return
+        panning = evt.button == MouseButton.RIGHT
+        if panning:
+            if not self.allow_drag or self.lock or not ax.can_pan():
+                return
+        elif (self.valid_buttons is not None and evt.button not in self.valid_buttons) or not ax.can_zoom():
+            self.dragged = None
+            return
+
+        self._sync_mouse_modifiers(evt)
+        extracting = self._ctrl_key and self.allow_extraction and not panning
+        if self._pending_point is not None:
+            first_press, _ = self._pending_point
+            if evt.dblclick and extracting and ax is first_press.inaxes and evt.button == first_press.button:
+                self._click_timer.stop()
+                self._pending_point = None
             else:
-                return bool(
-                    evt.button == MouseButton.MIDDLE or (evt.button == MouseButton.RIGHT and self.evt_release is None),
-                )
-
-        # If no button pressed yet or if it was out of the axes, ignore
-        if self.evt_press is None:
-            return evt.inaxes not in self.axes
-
-        # If a button pressed, check if the on_release-button is the same
-        return evt.inaxes not in self.axes or evt.button != self.evt_press.button
-
-    def on_wheel(self, evt, base_scale: float = 1.25):
-        """Wheel event."""
-        self.evt_view_activate.emit(self.plot_id)
-
-        xdata = evt.xdata  # get event x location
-        direction = evt.button
-
-        if direction == "up":
-            scale_factor = 1 / base_scale
-        elif direction == "down":
-            scale_factor = base_scale
-        else:
-            scale_factor = 1
-
-        try:
-            for ax in self.canvas.figure.get_axes():
-                cur_xlim = ax.get_xlim()
-                # cur_ylim = ax.get_ylim()
-                new_width = (cur_xlim[1] - cur_xlim[0]) * scale_factor
-                # new_height = (cur_ylim[1] - cur_ylim[0]) * scale_factor
-
-                relx = (cur_xlim[1] - xdata) / (cur_xlim[1] - cur_xlim[0])
-                # rely = (cur_ylim[1] - ydata) / (cur_ylim[1] - cur_ylim[0])
-                new_xlim = [xdata - new_width * (1 - relx), xdata + new_width * relx]
-                if hasattr(ax, "plot_limits"):
-                    xmin, xmax, _ymin, _ymax = ax.plot_limits
-                    new_xlim = [max(xmin, new_xlim[0]), min(xmax, new_xlim[1])]
-
-                ax.set_xlim(new_xlim)
-            # ax.set_ylim([ydata - new_height * (1 - rely), ydata + new_height * rely])
-
-            # new_xlim = [x - (x - cur_xlim[0]) * scale_factor, x + (cur_xlim[1] - x) * scale_factor]
-            # new_ylim = [y - (y - cur_ylim[0]) * scale_factor, y + (cur_ylim[1] - y) * scale_factor]
-            # ax.set_xlim(new_xlim)
-            # ax.set_ylim(new_ylim)
-        except TypeError:
-            pass
-        self.canvas.draw()
-        if scale_factor != 1:
-            self.evt_wheel.emit()
-
-    def on_press(self, evt):
-        """Event on button press."""
-        self.evt_view_activate.emit(self.plot_id)
-
+                self._commit_point()
+                if not self.mpl_events:
+                    return
         self.evt_press = evt
-        # Is the correct button pressed within the correct axes?
-        if self.ignore(evt):
-            return None
+        self._trigger_extraction = extracting
+        if self.is_extracting or evt.dblclick or panning:
+            self.dragged = None
+        if isinstance(self.dragged, Text):
+            self._drag_origin = self.dragged.get_position()
+        elif isinstance(self.dragged, Rectangle):
+            self._drag_origin = self.dragged.get_xy()
 
+        self.evt_view_activate.emit(self.plot_id)
         self.evt_pressed.emit()
 
-        x, y = evt.x, evt.y
-
-        # keep track of where the user clicked first
-        self._xy_press = []
-        for a in self.canvas.figure.get_axes():
-            if x is not None and y is not None and a.in_axes(evt) and a.get_navigate() and a.can_zoom():
-                self._xy_press.append((x, y, a))
-
-        # dragging annotation
-        if self.dragged is not None and not evt.dblclick and (self._is_legend or self._is_label):
-            return None
-        self._button_down = True
-
-        if self.evt_press.dblclick and self.is_extracting:
-            x, y = evt.xdata, evt.ydata
-            self.evt_ctrl_double_click.emit((x, y))
-            return None
-
-        # started panning
-        if evt.button == MouseButton.RIGHT:
-            self.canvas.setCursor(QCursor(Qt.CursorShape.SizeAllCursor))
-            for x, y, a in self._xy_press:
-                a.start_pan(x, y, MouseButton.LEFT)
-        return False
-
-    def on_motion(self, evt):
-        """Event on motion."""
-        # send event
-        if evt.xdata is not None and evt.ydata is not None:
+    def on_motion(self, evt: MouseEvent) -> None:
+        """Send hover coordinates or update the active gesture."""
+        self._sync_mouse_modifiers(evt)
+        if evt.inaxes in self.axes and evt.xdata is not None and evt.ydata is not None:
             self.evt_move.emit((evt.xdata, evt.ydata))
-        #     pub.sendMessage("statusbar.update.coordinates", msg=self.get_motion_msg(evt))
 
-        # drag label
+        press = self.evt_press
+        if press is None:
+            if self.roi_shape == "poly" and self.lock and self.polygon.n_points:
+                self.drawRectangle("poly")
+            return
+
+        buttons = getattr(evt, "buttons", None)
+        if (
+            not self.active
+            or not self.canvas.widgetlock.available(self)
+            or (buttons is not None and press.button not in buttons)
+        ):
+            self._cancel_gesture()
+            return
+        if not self._start_drag(evt) or press.dblclick:
+            return
+
+        self._drag_motion = evt
+        self._update_drag(evt)
+
+    def _update_drag(self, evt: MouseEvent) -> None:
         if self.dragged is not None:
-            if self._is_label:
-                self._drag_label(evt, False)
-            elif self._is_patch:
-                self._drag_patch(evt, False)
+            self._move_artist(evt)
+        elif self.evt_press.button == MouseButton.RIGHT:
+            self._pan_to(evt)
+        elif not self.lock or (self.is_extracting and self.roi_shape != "poly"):
+            self.draw_rubberband(evt, *self._selection_bbox(evt))
+
+    def on_release(self, evt: MouseEvent) -> None:
+        """Finish a gesture only when its originating button is released."""
+        press = self.evt_press
+        if press is None or evt.button != press.button:
+            return
+        if not self.active or not self.canvas.widgetlock.available(self):
+            self._cancel_gesture()
             return
 
-        self._trigger_extraction = self._ctrl_key
-
-        # show rubberband
-        if evt.button == MouseButton.LEFT and self._xy_press:
-            last_x, last_y, a, x, y = self.parse_motion_evt(evt)
-            (x1, y1), (x2, y2) = np.clip([[last_x, last_y], [x, y]], a.bbox.min, a.bbox.max)
-            if evt.key is not None:
-                if "x" in evt.key or (self.is_extracting and self._is_1d):
-                    y1, y2 = a.bbox.intervaly
-                elif "y" in evt.key:
-                    x1, x2 = a.bbox.intervalx
-            self.draw_rubberband(evt, x1, y1, x2, y2)
-        # draw polygon
-        elif self.roi_shape == "poly" and self.lock:
-            self.drawRectangle("poly")
-        # pan
-        elif evt.button == MouseButton.RIGHT and self._xy_press:
-            evt_x, evt_y = evt.x, evt.y
-            if self._is_1d:
-                _, evt_y, a, evt_x, _ = self.parse_motion_evt(evt)
-            for _, _, a in self._xy_press:
-                # safer to use the recorded button at the press than current button:
-                # multiple button can get pressed during motion...
-                a.drag_pan(MouseButton.LEFT, evt.key, evt_x, evt_y)
-            self.canvas.draw()
-
-    def on_release(self, evt):
-        """Event on button release."""
-        if self.evt_press is None or (self.ignore(evt) and not self._button_down):
-            return
-        self.drawRectangle(None)
-        self._button_down = False
-        self.canvas.setCursor(QCursor(Qt.CursorShape.ArrowCursor))
-
-        # drag label
-        if self.dragged is not None:
-            if self._is_label:
-                self._drag_label(evt)
-            elif self._is_legend:
-                self._drag_legend(evt)
-            elif self._is_patch:
-                self._drag_patch(evt)
-            return
-
-        # on_release coordinates, button, ...
-        self.evt_release = evt
-
+        selection = None
+        double_click = False
+        polygon_point = False
+        extracting = self.is_extracting
         try:
-            xmin, xmax, ymin, ymax, evt = self.calculate_new_limits(evt)
-        except IndexError:
-            self.evt_released.emit()
-            return
+            self._sync_mouse_modifiers(evt)
+            ax = press.inaxes
+            dragging = self._start_drag(evt)
+            if press.dblclick:
+                double_click = (
+                    not dragging
+                    and evt.inaxes is ax
+                    and press.button == MouseButton.LEFT
+                    and not (self.roi_shape == "poly" and self.lock)
+                )
+                if double_click and not (extracting or self.lock):
+                    self._zoom_out(press)
+                double_click = double_click and (extracting or not self.lock)
+            elif self.dragged is not None:
+                if dragging:
+                    self._move_artist(evt)
+            elif press.button == MouseButton.RIGHT:
+                if dragging:
+                    self._pan_to(evt)
+                    self._on_callback_key(ExtractEvent(self.roi_shape, *ax.get_xlim(), *ax.get_ylim()), "ZOOM")
+            elif self.roi_shape == "poly" and self.lock:
+                polygon_point = not dragging and evt.inaxes is ax
+            elif evt.x is not None and evt.y is not None:
+                if extracting:
+                    if dragging and self._has_selection_area(self._selection_bbox(evt)):
+                        xmin, xmax, ymin, ymax, _ = self.calculate_new_limits(evt)
+                        selection = (xmin, xmax, ymin, ymax)
+                    elif not dragging and evt.inaxes is ax:
+                        xmin, xmax, ymin, ymax, _ = self.calculate_new_limits(press)
+                        self._pending_point = (press, (xmin, xmax, ymin, ymax))
+                        self._click_timer.start(QApplication.doubleClickInterval())
+                elif dragging and not self.lock:
+                    self._zoom_to_selection(evt)
+        finally:
+            if self.evt_press is press:
+                self._clear_gesture()
+                self.evt_released.emit()
+        if selection is not None:
+            self._emit_selection(press, selection)
+        elif polygon_point:
+            self.polygon.add_point(*round_to_half(press.xdata, press.ydata))
+            self.drawRectangle("poly")
+        elif double_click:
+            if extracting:
+                self.evt_ctrl_double_click.emit((press.xdata, press.ydata))
+            else:
+                self.evt_double_click.emit()
 
-        # adding point to polygon
-        if self.roi_shape == "poly" and self.lock:
-            # add polygon point that is nearest to the half
-            self.polygon.add_point(*round_to_half(self.evt_press.xdata, self.evt_press.ydata))
-            self.evt_released.emit()
-            return
+    @property
+    def _drag_threshold(self) -> float:
+        return 3 * self.canvas.device_pixel_ratio
 
-        if self.is_extracting:
-            self.on_callback(xmin, xmax, ymin, ymax, evt)
-            self.canvas.draw()
-            self.evt_released.emit()
-            self.evt_ctrl_released.emit((xmin, xmax, ymin, ymax))
-            return
-        if self._trigger_extraction and not self.allow_extraction:
-            logger.warning("Cannot extract data at this moment...")
-            self.canvas.draw()
-            self.evt_released.emit()
-            return
+    def _start_drag(self, evt: MouseEvent) -> bool:
+        if evt.x is None or evt.y is None:
+            return False
+        if not self._dragging:
+            press = self.evt_press
+            self._dragging = max(abs(evt.x - press.x), abs(evt.y - press.y)) >= self._drag_threshold
+            if self._dragging and press.button == MouseButton.RIGHT and not press.dblclick:
+                ax = press.inaxes
+                self._pan_origin = (ax.get_xlim(), ax.get_ylim())
+                ax.start_pan(press.x, press.y, MouseButton.LEFT)
+                self.canvas.setCursor(Qt.CursorShape.SizeAllCursor)
+        return self._dragging
 
-        if self.lock:
-            logger.debug("Drag zoom is disabled - you must unlock it first or replot.")
-            self.evt_released.emit()
+    def _pan_to(self, evt: MouseEvent) -> None:
+        ax = self.evt_press.inaxes
+        key = self._get_axis_key()
+        if key is None and self._is_1d and not ax.images:
+            key = "x"
+        ax.drag_pan(MouseButton.LEFT, key, evt.x, evt.y)
+        self.canvas.draw_idle()
+
+    def _get_axis_key(self) -> Literal["x", "y"] | None:
+        if self._axis_keys:
+            return self._axis_keys[-1]
+        if self._shift_key == self._alt_key:
+            return None
+        return "y" if self._shift_key else "x"
+
+    def _selection_axis(self, evt: MouseEvent) -> Literal["x", "y"] | None:
+        if not self._dragging:
+            return None
+        key = self._get_axis_key()
+        if key is not None:
+            return key
+        press = self.evt_press
+        if abs(evt.x - press.x) < self._drag_threshold:
+            return "y"
+        if abs(evt.y - press.y) < self._drag_threshold or (
+            self.is_extracting and self._is_1d and not press.inaxes.images
+        ):
+            return "x"
+        return None
+
+    def _selection_bbox(self, evt: MouseEvent) -> Bounds:
+        press = self.evt_press
+        ax = press.inaxes
+        x0, x1 = sorted((press.x, evt.x))
+        y0, y1 = sorted((press.y, evt.y))
+        key = self._selection_axis(evt)
+        if key == "x":
+            y0, y1 = ax.bbox.intervaly
+        elif key == "y":
+            x0, x1 = ax.bbox.intervalx
+        return (
+            max(ax.bbox.xmin, min(x0, ax.bbox.xmax)),
+            max(ax.bbox.ymin, min(y0, ax.bbox.ymax)),
+            max(ax.bbox.xmin, min(x1, ax.bbox.xmax)),
+            max(ax.bbox.ymin, min(y1, ax.bbox.ymax)),
+        )
+
+    def _has_selection_area(self, bbox: Bounds) -> bool:
+        x0, y0, x1, y1 = bbox
+        return min(x1 - x0, y1 - y0) >= self._drag_threshold
+
+    def _zoom_to_selection(self, evt: MouseEvent) -> None:
+        ax = self.evt_press.inaxes
+        bbox = self._selection_bbox(evt)
+        if not self._has_selection_area(bbox):
             return
+        key = self._selection_axis(evt)
+        zoom_bbox = bbox if key is not None else self._zoom_bbox(ax, bbox)
+        ax._set_view_from_bbox(zoom_bbox, "in", key)
+        self._on_callback_key(ExtractEvent(self.roi_shape, *sorted(ax.get_xlim()), *sorted(ax.get_ylim())), "ZOOM")
+        if self.is_joint:
+            self._handle_joint(False)
+        self.canvas.draw_idle()
 
-        # left-click + ctrl OR double left click reset axes
-        if self.evt_press.dblclick:
-            if self.is_extracting:
-                x, y = evt.x, evt.y
-                self.evt_ctrl_double_click.emit((x, y))
-                logger.debug("Cannot double-click zoom-out while holding CTRL")
-                return
-            self._zoom_out(evt)
-            self.evt_double_click.emit()
-            self.evt_released.emit()
-            return
-
-        # zoom in the plot area
-        if evt.button == MouseButton.LEFT:
-            x, y = evt.x, evt.y
-            for last_x, last_y, a in self._xy_press:
-                # allow cancellation of the zoom-in if the spatial distance is too small (5 pixels)
-                if (abs(x - last_x) < 3 and evt.key != "y") or (abs(y - last_y) < 3 and evt.key != "x"):
-                    self._xy_press = None
-                    self.canvas.draw()
-                    return
-                twin_x, twin_y = False, False
-                a._set_view_from_bbox((last_x, last_y, x, y), "in", evt.key, twin_x, twin_y)
-                self._on_callback_key(ExtractEvent(self.roi_shape, xmin, xmax, ymin, ymax), "ZOOM")
-                if self.is_joint:
-                    self._handle_joint(False)
-            self.canvas.draw()
-        elif self.allow_drag and evt.button == MouseButton.RIGHT:
-            for _, _, a in self._xy_press:
-                a.end_pan()
-                self._on_callback_key(ExtractEvent(self.roi_shape, *a.get_xlim(), *a.get_ylim()), "ZOOM")
-
-        # reset triggers
-        if self._trigger_extraction:
-            self._trigger_extraction = False
-        self.evt_released.emit()
+    def _zoom_bbox(self, ax: Axes, bbox: Bounds) -> Bounds:
+        return bbox
 
     def get_motion_msg(self, evt) -> str:
         """Parse motion event."""
         msg = f"x={evt.xdata:.4f} y={evt.ydata:.4f}"
         return msg if not self._ctrl_key else f"[EXTRACT] {msg}"
-
-    def parse_motion_evt(self, evt):
-        """Get motion evt."""
-        x, y = evt.x, evt.y
-        last_x, last_y, a = self._xy_press[0]
-        return last_x, last_y, a, x, y
 
     def on_callback(self, xmin, xmax, ymin, ymax, evt):
         """Process callback."""
@@ -565,10 +651,10 @@ class MPLInteraction(QWidget):
         #     for callback in self._callbacks[key]:
         #         pub.sendMessage(callback, event=extract_evt)
 
-    def _parse_extraction_limits(self, xmin, xmax, ymin, ymax, _evt):
+    def _parse_extraction_limits(self, xmin, xmax, ymin, ymax, evt: MouseEvent):
         """Special parsing of x/y-limits for data extraction that supports multi-plot behaviour."""
         # special behaviour for joint plots
-        plot_gid = self.evt_press.inaxes.get_gid()
+        plot_gid = evt.inaxes.get_gid()
 
         # check whether its a joint plot
         if self.is_joint:
@@ -579,48 +665,34 @@ class MPLInteraction(QWidget):
                 xmin, xmax, _, _ = self.axes[0].plot_limits
         return xmin, xmax, ymin, ymax
 
-    def draw_rubberband(self, evt, x0, y0, x1, y1):
-        """Draw box to highlight the currently selected region."""
+    def draw_rubberband(self, evt: MouseEvent, x0: float, y0: float, x1: float, y1: float) -> None:
+        """Show the current selection in canvas coordinates."""
         height = self.canvas.figure.bbox.height
-        y1 = height - y1
-        y0 = height - y0
-        rect = [int(val) for val in (x0, y0, x1 - x0, y1 - y0)]
-        self.drawRectangle(rect)
+        self.drawRectangle((x0, height - y1, x1 - x0, y1 - y0))
 
-    def drawRectangle(self, rect):
-        """Draw rectangle."""
-        # Draw the zoom rectangle to the QPainter.  _draw_rect_callback needs
-        # to be called at the end of paintEvent.
+    def drawRectangle(self, rect: Bounds | Literal["poly"] | None) -> None:
+        """Queue a Qt paint of the overlay using the existing Agg buffer."""
+        if rect is None:
+            if self._overlay_visible:
+                self.canvas.drawRectangle(None)
+                self._overlay_visible = False
+            return
+        self._overlay_visible = True
+        dpi = self.canvas.device_pixel_ratio
+        color = self.color
+        is_circle = self.is_extracting and self.roi_shape == "circle"
 
-        dpi = self.devicePixelRatioF()
-        if rect == "poly" and self._xy_press:
+        def draw_overlay(painter: QPainter) -> None:
+            painter.setPen(QPen(QColor(color), 2 / dpi, Qt.PenStyle.DashLine))
+            if rect == "poly":
+                painter.drawPolygon(self.polygon.get_polygon(self.axes[0], dpi, self.canvas.figure.bbox.height))
+            elif is_circle:
+                painter.drawEllipse(*(round(value / dpi) for value in rect))
+            else:
+                painter.drawRect(*(round(value / dpi) for value in rect))
 
-            def _draw_rect_callback(painter):
-                pen = QPen(self.color, 2 / dpi, Qt.PenStyle.DashLine)
-                painter.setPen(pen)
-                painter.drawPolygon(
-                    self.polygon.get_polygon(self.canvas.figure.get_axes()[0], dpi, self.canvas.figure.bbox.height),
-                )
-
-        elif rect not in [None, "poly"]:
-
-            def _draw_rect_callback(painter):
-                pen = QPen(self.color, 2 / dpi, Qt.PenStyle.DashLine)
-                painter.setPen(pen)
-                pts = (int(pt / dpi) for pt in rect)
-                # when extracting, we can draw rectangle, circle or polygon (not yet)
-                if self.is_extracting and self.roi_shape == "circle":
-                    painter.drawEllipse(*pts)
-                else:
-                    painter.drawRect(*pts)
-
-        else:
-
-            def _draw_rect_callback(painter):
-                return
-
-        self.canvas._draw_rect_callback = _draw_rect_callback
-        self.update()
+        self.canvas._draw_rect_callback = draw_overlay
+        self.canvas.update()
 
     def _handle_joint(self, zoom_out: bool):
         """Handle joint plot.
@@ -656,87 +728,56 @@ class MPLInteraction(QWidget):
                 self.axes[2].set_xlim(_x.min(), _x.max())
                 break
 
-    def _zoom_out(self, evt):
-        # Check if a zoom out is necessary
-        # zoom_out = False
-        # for axes in self.axes:
-        #     xmin, ymin, xmax, ymax = self._check_xy_values(*axes.data_limits)
-        # if axes.get_xlim() != (xmin, xmax) and axes.get_ylim() != (ymin, ymax):
-        #     zoom_out = True
-
-        # Register a click if zoom out was not necessary
-        # if not zoom_out:
-        #     if evt.button == MouseButton.LEFT:
-        #         pub.sendMessage("left_click", xpos=evt.xdata, ypos=evt.ydata)
-
-        for axes in self.axes:
+    def _zoom_out(self, evt: MouseEvent) -> None:
+        key = self._get_axis_key()
+        for axes in self.axes if self.is_joint else [evt.inaxes]:
             xmin, ymin, xmax, ymax = self._check_xy_values(*axes.data_limits)
+            xlim = (xmax, xmin) if axes.xaxis_inverted() else (xmin, xmax)
+            ylim = (ymax, ymin) if axes.yaxis_inverted() else (ymin, ymax)
 
             # reset y-axis
-            if self._shift_key or evt.key == "y":
-                axes.set_ylim(ymin, ymax)
+            if key == "y":
+                axes.set_ylim(ylim)
             # reset x-axis
-            elif self._alt_key or evt.key == "x":
-                axes.set_xlim(xmin, xmax)
+            elif key == "x":
+                axes.set_xlim(xlim)
             # reset both axes
             else:
                 with suppress(UserWarning):
-                    axes.set_xlim(xmin, xmax)
-                    axes.set_ylim(ymin, ymax)
-                    reset_visible(axes)
+                    axes.set_xlim(xlim)
+                    axes.set_ylim(ylim)
             self._on_callback_key(ExtractEvent(self.roi_shape, xmin, xmax, ymin, ymax), "ZOOM")
 
         # update axes
         if self.is_joint:
             self._handle_joint(True)
 
-        self.canvas.draw()
+        self.canvas.draw_idle()
 
-    def _drag_label(self, evt, reset=True):
-        """Move label, update its position and reset dragged object."""
-        x, y = evt.xdata, evt.ydata
+    def _move_artist(self, evt: MouseEvent) -> None:
+        press = self.evt_press
+        artist = self.dragged
+        if self._drag_origin is None or evt.inaxes is not press.inaxes:
+            return
+        transform = artist.get_data_transform() if isinstance(artist, Rectangle) else artist.get_transform()
+        x, y = transform.transform(self._drag_origin)
+        key = self._get_axis_key()
+        dx = 0 if key == "y" else evt.x - press.x
+        dy = 0 if key == "x" else evt.y - press.y
+        if dx or dy:
+            x, y = transform.inverted().transform((x + dx, y + dy))
+            self._set_artist_position((x, y))
+        else:
+            self._set_artist_position(self._drag_origin)
 
-        if evt.key == "x":
-            _, y = self.dragged.get_position()
-        elif evt.key == "y":
-            x, _ = self.dragged.get_position()
-
-        new_pos = (x, y)
-        if None not in new_pos:
-            self.dragged.set_position(new_pos)
-        self.canvas.draw()  # redraw image
-
-        if reset:
-            # if self.dragged.obj_name is not None:
-            #     if self._callbacks.get("MOVE_LABEL", None):
-            #         pub.sendMessage(self._callbacks["MOVE_LABEL"], label_obj=self.dragged)
-            self._is_label = False
-            self.dragged = None
-
-    def _drag_legend(self, _evt):
-        """Drag legend post-event."""
-        self._is_legend = False
-        self.dragged = None
-
-    def _drag_patch(self, evt, reset=True):
-        """Drag patch, update its position and reset dragged object."""
-        width, height = self.pick_pos
-        x = evt.xdata - width
-        y = evt.ydata - height
-        if evt.key == "x":
-            _, y = self.dragged.get_xy()
-        elif evt.key == "y":
-            x, _ = self.dragged.get_xy()
-
-        self.dragged.set_xy((x, y))
-        self.canvas.draw()  # redraw image
-
-        if reset:
-            # if self.dragged.obj_name is not None:
-            #     if self._callbacks["MOVE_PATCH"]:
-            #         pub.sendMessage(self._callbacks["MOVE_PATCH"], patch_obj=self.dragged)
-            self._is_patch = False
-            self.dragged = None
+    def _set_artist_position(self, position: tuple[float, float]) -> None:
+        artist = self.dragged
+        if isinstance(artist, Text) and artist.get_position() != position:
+            artist.set_position(position)
+            self.canvas.draw_idle()
+        elif isinstance(artist, Rectangle) and artist.get_xy() != position:
+            artist.set_xy(position)
+            self.canvas.draw_idle()
 
     def get_labels(self):
         """Collects labels."""
@@ -751,87 +792,25 @@ class MPLInteraction(QWidget):
 
         return list(set(x_labels)), list(set(y_labels))
 
-    def calculate_new_limits(self, evt):
-        """Calculate new plot limits."""
-        # Just grab bounding box
-        last_x, last_y, ax = self._xy_press[0]
-        x, y = evt.x, evt.y
-        twin_x, twin_y = False, False
+    def calculate_new_limits(self, evt: MouseEvent) -> tuple[float, float, float, float, MouseEvent]:
+        """Get ascending data bounds for the clipped selection."""
+        ax = self.evt_press.inaxes
+        x0, y0, x1, y1 = self._selection_bbox(evt)
+        (x0, y0), (x1, y1) = ax.transData.inverted().transform([(x0, y0), (x1, y1)])
+        return min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1), evt
 
-        x_min, x_max = ax.get_xlim()
-        y_min, y_max = ax.get_ylim()
-
-        # zoom to rect
-        inverse = ax.transData.inverted()
-        (last_x, last_y), (x, y) = inverse.transform([(last_x, last_y), (x, y)])
-
-        if twin_x:
-            x0, x1 = x_min, x_max
-        else:
-            if x_min < x_max:
-                if x < last_x:
-                    x0, x1 = x, last_x
-                else:
-                    x0, x1 = last_x, x
-                if x0 < x_min:
-                    x0 = x_min
-                if x1 > x_max:
-                    x1 = x_max
-            else:
-                if x > last_x:
-                    x0, x1 = x, last_x
-                else:
-                    x0, x1 = last_x, x
-                if x0 > x_min:
-                    x0 = x_min
-                if x1 < x_max:
-                    x1 = x_max
-
-        if twin_y:
-            y0, y1 = y_min, y_max
-        else:
-            if y_min < y_max:
-                if y < last_y:
-                    y0, y1 = y, last_y
-                else:
-                    y0, y1 = last_y, y
-                if y0 < y_min:
-                    y0 = y_min
-                if y1 > y_max:
-                    y1 = y_max
-            else:
-                if y > last_y:
-                    y0, y1 = y, last_y
-                else:
-                    y0, y1 = last_y, y
-                if y0 > y_min:
-                    y0 = y_min
-                if y1 < y_max:
-                    y1 = y_max
-
-        return x0, x1, y0, y1, evt
-
-    def update(self):
-        """Draw using newfangled blit draw depending on useblit."""
-        if self.useblit:
-            if self.background is not None:
-                self.canvas.restore_region(self.background)
-            self.canvas.blit(self.canvas.figure.bbox)
-        else:
-            self.canvas.draw_idle()
-
-    def reset_axes(self, axis_pos):
+    def reset_axes(self, axis_pos: str) -> None:
         """Reset plot limits."""
         # Register a click if zoom-out was not necessary
         for axes in self.axes:
             xmin, ymin, xmax, ymax = self._check_xy_values(*axes.data_limits)
 
             if axis_pos in ["left", "right"]:
-                axes.set_ylim(ymin, ymax)
+                axes.set_ylim((ymax, ymin) if axes.yaxis_inverted() else (ymin, ymax))
             elif axis_pos in ["top", "bottom"]:
-                axes.set_xlim(xmin, xmax)
+                axes.set_xlim((xmax, xmin) if axes.xaxis_inverted() else (xmin, xmax))
             reset_visible(axes)
-            self.canvas.draw()
+        self.canvas.draw_idle()
 
     @staticmethod
     def _check_xy_values(xmin, ymin, xmax, ymax):
@@ -881,11 +860,6 @@ class ImageMPLInteraction(MPLInteraction):
         )
         self.arrays = arrays
         self._is_1d = False
-        if arrays is not None:
-            shape = arrays[0].shape
-            self._aspect_ratio = shape[0] / shape[1]
-        else:
-            self._aspect_ratio = 1.0
 
     def get_motion_msg(self, evt) -> str:
         """Parse motion event."""
@@ -899,62 +873,40 @@ class ImageMPLInteraction(MPLInteraction):
         msg = f"x={x} y={y} {z}"
         return msg if not self._ctrl_key else f"[EXTRACT] {msg}"
 
-    def parse_motion_evt(self, evt):
-        """Get motion evt."""
-        x, y = evt.x, evt.y
-        last_x, last_y, ax = self._xy_press[0]
-        # convert to data dimension
-        inverse = ax.transData.inverted()
-        (last_x, last_y), (x, y) = inverse.transform([(last_x, last_y), (x, y)])
-        last_x, last_y, x, y = np.round([last_x, last_y, x, y]).astype(int)
-        # convert to bbox dimension
-        (last_x, last_y), (x, y) = ax.transData.transform([(last_x, last_y), (x, y)])
-        return last_x, last_y, ax, x, y
-
     def update_handler(self, data_limits=None, obj=None, arrays=None, **kwargs):
         """Update zoom parameters."""
         self.set_data_limits(data_limits)
         self.data_object = obj
         self.arrays = arrays
 
-    def calculate_new_limits(self, evt):
-        """Calculate new limits."""
-        # first we need to calculate the extraction windows which might differ from zoom window
-        _xmin, _xmax, _ymin, _ymax, evt = super().calculate_new_limits(evt)
-        _xmin, _xmax, _ymin, _ymax = np.round([_xmin, _xmax, _ymin, _ymax]).astype(int)
+    def calculate_new_limits(self, evt: MouseEvent) -> tuple[int, int, int, int, MouseEvent]:
+        """Get extraction bounds rounded to image coordinates."""
+        xmin, xmax, ymin, ymax, _ = super().calculate_new_limits(evt)
+        return round(xmin), round(xmax), round(ymin), round(ymax), evt
 
-        # preset the min/max values
-        xmin, xmax, ymin, ymax = _xmin, _xmax, _ymin, _ymax
-
-        # adjust the size to ensure proper image shape
-        _shape = [_ymax - _ymin, _xmax - _xmin]
-        _aspect_ratio = get_aspect_ratio(_shape)
-
-        # adjust the width of the plot if the aspect ratio is too high
-        if _aspect_ratio > self._aspect_ratio:
-            x_center = get_center(_xmin, _xmax)
-            width = _shape[1]
-            while get_aspect_ratio([_shape[0], width]) > self._aspect_ratio:
-                width += 1
-            width /= 2
-            xmin, xmax = x_center - width, x_center + width
-        # adjust the height of the plot if the aspect ratio is too small
-        elif _aspect_ratio < self._aspect_ratio:
-            y_center = get_center(_ymin, _ymax)
-            height = _shape[0]
-            while get_aspect_ratio([height, _shape[1]]) < self._aspect_ratio:
-                height += 1
-            height /= 2
-            ymin, ymax = y_center - height, y_center + height
-        # ensures that we have square, rounded edges
-        xmin, xmax, ymin, ymax = np.round([xmin, xmax, ymin, ymax]).astype(int)
-
-        # transform from data domain to pixel domain
-        _, _, ax = self._xy_press[0]
-        (last_x, last_y), (x, y) = ax.transData.transform([(xmin, ymin), (xmax, ymax)])
-        self._xy_press[0] = (last_x, last_y, ax)
-        evt.x, evt.y = x, y
-        return _xmin, _xmax, _ymin, _ymax, evt
+    def _zoom_bbox(self, ax: Axes, bbox: Bounds) -> Bounds:
+        aspect_ratio = 1.0
+        if self.arrays is not None and len(self.arrays):
+            shape = self.arrays[0].shape
+            if shape[0] > 0 and shape[1] > 0:
+                aspect_ratio = get_aspect_ratio(shape)
+        x0, y0, x1, y1 = bbox
+        (x0, y0), (x1, y1) = ax.transData.inverted().transform([(x0, y0), (x1, y1)])
+        xmin, xmax = sorted((round(x0), round(x1)))
+        ymin, ymax = sorted((round(y0), round(y1)))
+        width, height = xmax - xmin, ymax - ymin
+        if width == 0 and height == 0:
+            return bbox
+        if height > width * aspect_ratio:
+            half_width = ceil(height / aspect_ratio) / 2
+            center = get_center(xmin, xmax)
+            xmin, xmax = center - half_width, center + half_width
+        else:
+            half_height = ceil(width * aspect_ratio) / 2
+            center = get_center(ymin, ymax)
+            ymin, ymax = center - half_height, center + half_height
+        (x0, y0), (x1, y1) = ax.transData.transform([(xmin, ymin), (xmax, ymax)])
+        return min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
 
 
 def get_aspect_ratio(shape) -> float:
