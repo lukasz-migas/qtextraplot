@@ -29,22 +29,21 @@ fmt:
 
 # test: run the test suite (pass args, e.g. `just test tests/test_foo.py::test_name`)
 test *args:
-    uv run pytest --color=yes {{args}}
+    uv run --extra all pytest --color=yes {{args}}
 
 # test-cov: run tests with coverage (xml report for CI)
 test-cov *args:
-    uv run pytest --color=yes --cov=qtextraplot --cov-report=xml {{args}}
+    uv run --extra all pytest --color=yes --cov=qtextraplot --cov-report=xml {{args}}
 
 # cov-html: run tests and generate an HTML coverage report
 cov-html *args:
-    uv run pytest --color=yes --cov=qtextraplot --cov-report=html {{args}}
+    uv run --extra all pytest --color=yes --cov=qtextraplot --cov-report=html {{args}}
     @echo "→ open htmlcov/index.html"
 
 # ---- CI / all checks ----
 
 # check: run lint, typecheck, and tests (CI pipeline)
-check: lint typecheck
-    uv run pytest --color=yes
+check: lint typecheck test
 
 # ---- build ----
 
