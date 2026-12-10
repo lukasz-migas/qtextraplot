@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from typing import get_args, get_type_hints
+
 import numpy as np
 import pytest
 from pytestqt.qtbot import QtBot
@@ -115,3 +117,137 @@ def test_invalid_plot_updates_leave_registered_items_in_place(qtbot: QtBot) -> N
     with pytest.raises(ValueError, match="one extra x edge"):
         view.step([0, 1], [0, 1], where="edges")
     assert view.get_item("step") is None
+
+
+def test_updates_preserve_zoom_and_visibility(qtbot: QtBot) -> None:
+    view = ViewPyQtGraphCanvas()
+    qtbot.addWidget(view.widget)
+    view.widget.resize(600, 400)
+    view.widget.show()
+    canvas = view.figure
+    view.imshow(np.arange(36).reshape(6, 6), gid="image", aspect="auto")
+    view.bar([0, 3, 5], [2, 4, 6], gid="bars")
+    view.set_xylim(1, 4, 2, 5)
+    limits = view.get_xy_limits()
+    view.set_item_visible("bars", False)
+    view.set_item_visible("image", False)
+
+    image = view.update_item("image", cmap="magma", levels=(2, 30))
+    bars = view.update_item("bars", height=[5, 6, 7])
+    assert not image.isVisible()
+    assert not bars.isVisible()
+    assert view.get_xy_limits() == pytest.approx(limits)
+    assert canvas.getViewBox().autoRangeEnabled() == [False, False]
+
+    view.reset()
+    assert not view.get_item("bars").isVisible()
+    assert not view.get_item("image").isVisible()
+    assert view.get_xy_limits() == pytest.approx(limits)
+
+    view.set_item_visible("bars", True)
+    canvas.getViewBox().enableAutoRange(y=True)
+    view.update_item("bars", height=[10, 20, 30])
+    qtbot.waitUntil(lambda: view.get_ylim()[1] >= 30)
+    assert view.get_xlim() == pytest.approx(limits[:2])
+    assert canvas.getViewBox().autoRangeEnabled() == [False, 1.0]
+
+
+def test_series_legend_tracks_item_changes_and_clicks(qtbot: QtBot) -> None:
+    view = ViewPyQtGraphCanvas()
+    qtbot.addWidget(view.widget)
+    view.widget.resize(700, 500)
+    view.widget.show()
+    canvas = view.figure
+    view.bar([0, 1], [1, 2], gid="bars", label="Counts", color="blue")
+    points = view.scatter([0, 1], [2, 3], label="Samples", color=["red", "green"], size=[6, 10])
+    band = view.fill_between([0, 1], 0, [0.2, 0.4], label="Interval")
+    view.set_legend_visible(True, offset=(10, 10))
+    legend = canvas._legend
+    assert [label.text for _, label in legend.items] == ["Counts", "Samples", "Interval"]
+    assert legend.opts["offset"] == (10, 10)
+
+    sample = legend.items[0][0]
+    qtbot.waitUntil(lambda: canvas.viewport().rect().contains(canvas.mapFromScene(sample.sceneBoundingRect().center())))
+    position = canvas.mapFromScene(sample.sceneBoundingRect().center())
+    qtbot.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=position)
+    assert not view.get_item("bars").isVisible()
+    canvas.setFocus()
+    sample.setFocus()
+    qtbot.keyClick(canvas, Qt.Key.Key_Space)
+    assert view.get_item("bars").isVisible()
+    qtbot.keyClick(canvas, Qt.Key.Key_Space)
+    assert not view.get_item("bars").isVisible()
+
+    bars = view.update_item("bars", label="Weighted counts", color="orange")
+    assert not bars.isVisible()
+    assert [label.text for _, label in legend.items] == ["Weighted counts", "Samples", "Interval"]
+    assert [sample.item for sample, _ in legend.items] == [bars, points, band]
+    assert legend.items[0][0].item.opts["brush"].color().name() == "#ffa500"
+    band.hide()
+    assert not view.widget.grab().isNull()
+
+    view.set_legend_visible(False)
+    assert not legend.isVisible()
+    view.reset()
+    assert not legend.isVisible()
+    assert legend.items[0][0].item is view.get_item("bars")
+    assert not view.get_item("bars").isVisible()
+    view.set_legend_visible(True)
+    view.update_item("bars", label=None)
+    view.remove_gid("__scatter__")
+    assert [label.text for _, label in legend.items] == ["Interval"]
+
+
+def test_colorbar_tracks_display_scale_and_item_lifecycle(qtbot: QtBot) -> None:
+    view = ViewPyQtGraphCanvas()
+    qtbot.addWidget(view.widget)
+    view.widget.resize(700, 500)
+    view.widget.show()
+    canvas = view.figure
+
+    data = np.arange(16).reshape(4, 4)
+    image = view.imshow(data, gid="image", cmap="viridis", colorbar=True, colorbar_label="Intensity")
+    colorbar = canvas._colorbar
+    assert colorbar.scene() is canvas.scene()
+    assert colorbar.getAxis("left").labelText == "Intensity"
+    assert colorbar.colorMap() == image.getColorMap()
+    assert colorbar.levels() == tuple(image.getLevels())
+
+    view.update_item("image", cmap="cividis", levels=(1, 7))
+    assert colorbar.colorMap() == pg.colormap.get("cividis")
+    assert colorbar.levels() == (1, 7)
+    image.setLevels((2, 8))
+    image.setColorMap("magma")
+    assert colorbar.colorMap() == image.getColorMap()
+    assert colorbar.levels() == (2, 8)
+
+    view.imshow(data * 3, gid="second", colorbar=True, levels=(3, 15))
+    view.update_item("image", levels=(0, 9))
+    assert colorbar.levels() == (3, 15)
+    view.reset()
+    assert canvas._colorbar is colorbar
+    assert canvas._colorbar.levels() == (3, 15)
+    view.remove_gid("second")
+    assert canvas._colorbar is None
+    assert colorbar.scene() is None
+
+    view.update_item("image", colorbar=True)
+    colorbar = canvas._colorbar
+    view.bar([0, 1], [1, 2], gid="image")
+    assert canvas._colorbar is None
+    assert colorbar.scene() is None
+
+    with pytest.raises(ValueError, match="two-dimensional intensity image"):
+        view.imshow(np.zeros((4, 4, 3)), colorbar=True)
+
+
+def test_plot_options_expose_typed_keywords() -> None:
+    for method, parameter, keys in (
+        (ViewPyQtGraphCanvas.plot, "kwargs", {"color", "width", "label"}),
+        (ViewPyQtGraphCanvas.scatter, "kwargs", {"marker", "edge_color", "size"}),
+        (ViewPyQtGraphCanvas.imshow, "kwargs", {"colorbar", "cmap", "levels"}),
+        (ViewPyQtGraphCanvas.hist, "options", {"density", "weights"}),
+        (ViewPyQtGraphCanvas.update_item, "changes", {"height", "levels", "style", "label"}),
+    ):
+        (options,) = get_args(get_type_hints(method)[parameter])
+        assert keys <= options.__optional_keys__

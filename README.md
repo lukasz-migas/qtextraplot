@@ -97,8 +97,18 @@ app.exec()
 
 Plot methods and `update_item(gid, ...)` return the native PyQtGraph item.
 Use `get_item(gid)` to retrieve the current item and `remove_gid(gid)` to
-remove it. Updates can replace the graphics item. `reset()` rebuilds the
-registered items from their most recent plotting options.
+remove it. Updates can replace the graphics item. They keep its visibility
+and manually set axis ranges. Axes set to auto-range keep following the data.
+`reset()` rebuilds the registered items from their most recent plotting options.
+Plot and update keywords are typed for editor autocomplete.
+
+Pass `label="Signal"` to show a live legend entry for a series. Click its swatch
+to toggle the series, or call `set_item_visible(gid, visible)` from your own controls.
+Update the label and style through `update_item` and the legend will follow.
+
+Use `imshow(image, colorbar=True, colorbar_label="Intensity")` for scalar images.
+The canvas displays one colorbar at a time, following the selected image's
+colormap and levels. Pass `colorbar=False` in an update to hide it.
 
 ## Development
 

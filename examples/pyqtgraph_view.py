@@ -11,7 +11,7 @@ from qtpy.QtGui import QPalette
 from qtpy.QtWidgets import QApplication, QTabWidget, QWidget
 
 from qtextraplot.config import CANVAS
-from qtextraplot.pyqtgraph import LegendEntry, ViewPyQtGraphCanvas
+from qtextraplot.pyqtgraph import ViewPyQtGraphCanvas
 
 BLUE = "#2879b8"
 ORANGE = "#a76b23"
@@ -33,7 +33,7 @@ def _signal_page() -> QWidget:
     x = np.linspace(0, 10, 241)
     signal = np.sin(1.4 * x) * np.exp(-0.09 * x)
     uncertainty = 0.14 + 0.02 * x
-    band = view.fill_between(
+    view.fill_between(
         x,
         signal - uncertainty,
         signal + uncertainty,
@@ -43,8 +43,17 @@ def _signal_page() -> QWidget:
         opacity=0.2,
         zorder=-2,
     )
-    view.plot(x, signal, gid="fit", color=BLUE, width=2.5, zorder=1)
-    view.plot(x, signal * 0.7, gid="reference", color=ORANGE, width=1.5, style="dashed", opacity=0.9)
+    view.plot(x, signal, gid="fit", label="Fitted signal", color=BLUE, width=2.5, zorder=1)
+    view.plot(
+        x,
+        signal * 0.7,
+        gid="reference",
+        label="Reference (dashed)",
+        color=ORANGE,
+        width=1.5,
+        style="dashed",
+        opacity=0.9,
+    )
 
     sample = slice(12, None, 24)
     sample_x = x[sample]
@@ -54,6 +63,7 @@ def _signal_page() -> QWidget:
         sample_x,
         sample_y,
         gid="samples",
+        label="Samples",
         color=colors,
         size=np.linspace(7, 12, sample_x.size),
         marker="^",
@@ -62,7 +72,7 @@ def _signal_page() -> QWidget:
         opacity=0.95,
         zorder=3,
     )
-    errors = view.errorbar(
+    view.errorbar(
         sample_x,
         sample_y,
         gid="errors",
@@ -74,18 +84,28 @@ def _signal_page() -> QWidget:
         opacity=0.9,
         zorder=2,
     )
-    entries = (
-        LegendEntry("Fitted signal", BLUE),
-        LegendEntry("Reference signal", ORANGE),
-        LegendEntry("Sample above fit", PURPLE, marker="^"),
-        LegendEntry("Sample below fit", ORANGE, marker="^"),
-    )
-    view.figure.set_legend(entries)
-
     uncertainty_toggle = hp.make_checkbox(None, "Show uncertainty", value=True, expand=False)
-    uncertainty_toggle.toggled.connect(band.setVisible)
-    uncertainty_toggle.toggled.connect(errors.setVisible)
-    return _page(view, uncertainty_toggle)
+
+    def show_uncertainty(visible: bool) -> None:
+        view.set_item_visible("uncertainty", visible)
+        view.set_item_visible("errors", visible)
+
+    stroke = hp.make_combobox(
+        None,
+        items=["Dashed", "Solid", "Dotted"],
+        expand=False,
+        tooltip="Change the stroke and watch the reference entry update in the legend.",
+    )
+    stroke_label = hp.make_label(None, "Reference stroke")
+    stroke_label.setBuddy(stroke)
+
+    def update_reference(index: int) -> None:
+        style = ("dashed", "solid", "dotted")[index]
+        view.update_item("reference", style=style, label=f"Reference ({style})")
+
+    uncertainty_toggle.toggled.connect(show_uncertainty)
+    stroke.currentIndexChanged.connect(update_reference)
+    return _page(view, uncertainty_toggle, stroke_label, stroke)
 
 
 def _steps_page() -> QWidget:
@@ -103,6 +123,7 @@ def _steps_page() -> QWidget:
         time,
         measured - base,
         gid="measured",
+        label="Measured flow",
         width=[0.35, 0.5, 0.35, 0.65, 0.5, 0.6],
         bottom=base,
         color=ORANGE,
@@ -111,13 +132,25 @@ def _steps_page() -> QWidget:
         zorder=0,
     )
     view.add_hline(base, color=SLATE, width=1)
-    view.step(time, target, gid="target", where="post", color=BLUE, width=2.5, opacity=0.95, zorder=2)
-    view.figure.set_legend(
-        (LegendEntry("Programmed flow", BLUE), LegendEntry("Measured flow", ORANGE, marker="s")),
-        offset=(10, 10),
+    view.step(
+        time,
+        target,
+        gid="target",
+        label="Programmed flow",
+        where="post",
+        color=BLUE,
+        width=2.5,
+        opacity=0.95,
+        zorder=2,
     )
+    view.set_legend_visible(True, offset=(10, 10))
 
-    alignment = hp.make_combobox(None, items=["After x", "Before x", "Bin edges"], expand=False)
+    alignment = hp.make_combobox(
+        None,
+        items=["After x", "Before x", "Bin edges"],
+        expand=False,
+        tooltip="Try changing alignment after zooming or hiding the programmed flow in the legend.",
+    )
     label = hp.make_label(None, "Step alignment")
     label.setBuddy(alignment)
 
@@ -168,10 +201,13 @@ def _histogram_page() -> QWidget:
             density=normalized,
             y_label="Probability density (1/ms)" if normalized else "Weighted count",
         )
-        view.on_zoom_out()
+
+    def update_density() -> None:
+        update_histogram()
+        view.reset_limits(reset_x=False)
 
     binning.currentIndexChanged.connect(update_histogram)
-    density.toggled.connect(update_histogram)
+    density.toggled.connect(update_density)
     return _page(view, label, binning, density)
 
 
@@ -195,6 +231,8 @@ def _image_page() -> QWidget:
         aspect="equal",
         opacity=0.95,
         zorder=-10,
+        colorbar=True,
+        colorbar_label="Intensity",
     )
     colormap = hp.make_combobox(None, items=["viridis", "magma", "cividis"], expand=False)
     label = hp.make_label(None, "Colormap")
@@ -214,7 +252,10 @@ def _image_page() -> QWidget:
     level_label = hp.make_label(None, "Upper level")
     level_label.setBuddy(upper_level)
     upper_level.valueChanged.connect(lambda value: view.update_item("intensity", levels=(0.0, value)))
-    return _page(view, label, colormap, level_label, upper_level)
+
+    show_scale = hp.make_checkbox(None, "Colorbar", value=True, expand=False)
+    show_scale.toggled.connect(lambda visible: view.update_item("intensity", colorbar=visible))
+    return _page(view, label, colormap, level_label, upper_level, show_scale)
 
 
 def main() -> int:

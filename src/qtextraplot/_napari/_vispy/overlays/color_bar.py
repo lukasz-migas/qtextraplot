@@ -15,6 +15,7 @@ import numpy as np
 from koyo.color import hex_to_rgb
 from koyo.utilities import chunks
 from matplotlib.colors import LinearSegmentedColormap
+from vispy import config
 from vispy.color import get_colormap
 from vispy.scene.visuals import Image
 from vispy.util.dpi import get_dpi
@@ -204,7 +205,13 @@ class ColorBar(Image):
         n_rows = len(colorbar_data)
         if n_rows == 0:
             return None
-        dpi = get_dpi()
+        dpi = config["dpi"]
+        if dpi is None:
+            try:
+                dpi = get_dpi(raise_error=False)
+            except ZeroDivisionError:
+                # Quartz can report a zero-sized display in a headless session.
+                dpi = 96
 
         # calculate figure size
         bar_size = self.bar_size[0] * n_rows, self.bar_size[1]

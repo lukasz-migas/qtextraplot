@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typing as ty
 from dataclasses import dataclass
+from html import escape
 from numbers import Real
 from pathlib import Path
 
@@ -25,7 +26,20 @@ if not is_installed("pyqtgraph"):
     raise ImportError("please install pyqtgraph using 'pip install pyqtgraph'")  # noqa: TRY003
 import pyqtgraph as pg
 
+from qtextraplot._pyqtgraph.options import (
+    BarOptions,
+    ErrorBarOptions,
+    FillOptions,
+    HistogramOptions,
+    ImageOptions,
+    ItemChanges,
+    LineOptions,
+    ScatterOptions,
+)
+from qtextraplot._pyqtgraph.overlays import FillBetweenItem, ImageItem, SeriesSample
+
 _PlotItem = ty.TypeVar("_PlotItem", bound=QGraphicsItem)
+_GRAY = pg.ColorMap((0.0, 1.0), ((0, 0, 0), (255, 255, 255)))
 
 
 def _error_bounds(error: ArrayLike | None, size: int) -> tuple[ArrayLike | None, ArrayLike | None]:
@@ -167,6 +181,12 @@ class PyQtGraphCanvas(pg.PlotWidget):
         self._annotation_items: dict[str, ty.Any] = {}
         self._patch_items: dict[str, RectPatchAdapter] = {}
         self._legend: pg.LegendItem | None = None
+        self._legend_entries: tuple[LegendEntry, ...] = ()
+        self._series_labels: dict[str, str] = {}
+        self._legend_offset = (-10, 10)
+        self._legend_visible = True
+        self._colorbar: pg.ColorBarItem | None = None
+        self._colorbar_gid: str | None = None
         self._ctrl_origin: QPoint | None = None
         self._ctrl_selector = QRubberBand(QRubberBand.Shape.Rectangle, self)
         self.showGrid(x=True, y=True, alpha=0.15)
@@ -203,19 +223,36 @@ class PyQtGraphCanvas(pg.PlotWidget):
             self._legend.setLabelTextColor(CANVAS.as_hex("label"))
             for _, label in self._legend.items:
                 label.setText(label.text)
+        self._style_colorbar()
 
     def set_legend(self, entries: ty.Sequence[LegendEntry], *, offset: tuple[int, int] = (-10, 10)) -> None:
-        """Replace the plot legend with the supplied entries."""
-        if not entries:
+        """Replace the static legend entries and keep any registered series labels."""
+        self._legend_entries = tuple(entries)
+        self._legend_offset = offset
+        if self._legend is not None:
+            self._legend.setOffset(offset)
+        self._refresh_legend()
+
+    def set_legend_visible(self, visible: bool, *, offset: tuple[int, int] | None = None) -> None:
+        """Show or hide the legend and optionally adjust its corner offset."""
+        self._legend_visible = visible
+        if offset is not None:
+            self._legend_offset = offset
+        if self._legend is not None:
+            if offset is not None:
+                self._legend.setOffset(offset)
+            self._legend.setVisible(visible)
+
+    def _refresh_legend(self) -> None:
+        if not (self._legend_entries or self._series_labels):
             self._clear_legend()
             return
         if self._legend is None:
-            self._legend = self._ax.addLegend(offset=offset)
+            self._legend = self._ax.addLegend(offset=self._legend_offset)
         self._legend.clear()
-        self._legend.setOffset(offset)
         self._legend.setBrush(CANVAS.as_hex("canvas"))
         self._legend.setLabelTextColor(CANVAS.as_hex("label"))
-        for entry in entries:
+        for entry in self._legend_entries:
             item = pg.ScatterPlotItem(
                 x=[],
                 y=[],
@@ -225,6 +262,26 @@ class PyQtGraphCanvas(pg.PlotWidget):
                 size=entry.size,
             )
             self._legend.addItem(item, entry.label)
+        for gid, label in self._series_labels.items():
+            item = self._plot_items.get(gid)
+            if item is not None:
+                self._legend.addItem(SeriesSample(item), escape(label))
+        self._legend.setVisible(self._legend_visible)
+
+    def _set_series_label(self, gid: str, label: str | None, *, replaced: bool = False) -> None:
+        previous = self._series_labels.get(gid)
+        if label:
+            self._series_labels[gid] = label
+        else:
+            self._series_labels.pop(gid, None)
+        if label != previous or (replaced and label):
+            self._refresh_legend()
+        elif label and self._legend is not None:
+            item = self._plot_items.get(gid)
+            for sample, _ in self._legend.items:
+                if sample.item is item:
+                    sample.update()
+                    break
 
     def _clear_legend(self) -> None:
         if self._legend is None:
@@ -307,12 +364,18 @@ class PyQtGraphCanvas(pg.PlotWidget):
 
     def clear(self) -> None:
         """Remove all data and annotations."""
+        self._clear_plots()
+        self._legend_entries = ()
+        self._series_labels.clear()
+        self._clear_legend()
+        self._remove_colorbar()
+        self.set_plot_title(self._title)
+
+    def _clear_plots(self) -> None:
         self._ax.clear()
         self._plot_items.clear()
         self._annotation_items.clear()
         self._patch_items.clear()
-        self._clear_legend()
-        self.set_plot_title(self._title)
 
     def copy_to_clipboard(self) -> None:
         """Copy the current canvas to the clipboard."""
@@ -335,6 +398,8 @@ class PyQtGraphCanvas(pg.PlotWidget):
         self._ax.setTitle(title or None, color=CANVAS.as_hex("label"))
 
     def _add_or_replace_item(self, registry: dict[str, ty.Any], gid: str, item: ty.Any) -> ty.Any:
+        if gid == self._colorbar_gid and not isinstance(item, pg.ImageItem):
+            self._remove_colorbar()
         self._remove_registered_item(registry, gid)
         registry[gid] = item
         self._ax.addItem(item)
@@ -355,6 +420,9 @@ class PyQtGraphCanvas(pg.PlotWidget):
         patch = self._patch_items.pop(gid, None)
         if patch is not None:
             self._ax.removeItem(patch.item)
+        self._set_series_label(gid, None)
+        if gid == self._colorbar_gid:
+            self._remove_colorbar()
 
     def plot_1d(
         self,
@@ -524,29 +592,94 @@ class PyQtGraphCanvas(pg.PlotWidget):
         gid: str | None = None,
         auto_levels: bool = True,
         cmap: str | pg.ColorMap | None = None,
+        colorbar: bool | None = None,
+        colorbar_label: str | None = None,
+        fit: bool = True,
         **kwargs: ty.Any,
     ) -> pg.ImageItem:
         """Display image data."""
         gid = gid or self._image_gid
+        image = np.asarray(image)
+        show_colorbar = gid == self._colorbar_gid if colorbar is None else colorbar
+        if show_colorbar and image.ndim != 2:
+            raise ValueError("A colorbar requires a two-dimensional intensity image.")  # noqa: TRY003
         if isinstance(cmap, str):
             cmap = pg.colormap.get(cmap)
+        levels = kwargs.get("levels")
         item = self._plot_items.get(gid)
         if not isinstance(item, pg.ImageItem):
-            item = pg.ImageItem(axisOrder="col-major")
+            item = ImageItem(axisOrder="col-major")
             item.setZValue(-100)
+            item.display_changed.connect(self._sync_colorbar)
             self._add_or_replace_item(self._plot_items, gid, item)
-        item.setImage(_coerce_image(image), autoLevels=auto_levels)
+        image_options = {} if levels is None else {"levels": levels}
+        item.setImage(_coerce_image(image), autoLevels=auto_levels and levels is None, **image_options)
         item.setZValue(kwargs.get("zorder", item.zValue()))
         if cmap is not None:
             item.setColorMap(cmap)
         item.setOpacity(kwargs.get("opacity", 1.0))
-        if "levels" in kwargs and kwargs["levels"] is not None:
-            item.setLevels(kwargs["levels"])
         if "rect" in kwargs and kwargs["rect"] is not None:
             item.setRect(kwargs["rect"])
-        self.getViewBox().setAspectLocked(kwargs.get("aspect", "equal") == "equal")
-        self._ax.enableAutoRange()
+        aspect = kwargs.get("aspect", "equal")
+        if aspect is not None:
+            self.getViewBox().setAspectLocked(aspect == "equal")
+        if show_colorbar:
+            self._show_colorbar(gid, colorbar_label)
+        elif gid == self._colorbar_gid:
+            self._remove_colorbar()
+        if fit:
+            self._ax.enableAutoRange()
         return item
+
+    def _show_colorbar(self, gid: str, label: str | None) -> None:
+        if self._colorbar is None:
+            self._colorbar = pg.ColorBarItem(interactive=False, colorMapMenu=False)
+            self._colorbar.setImageItem([], insert_in=self._ax)
+            self._style_colorbar()
+        axis = self._colorbar.getAxis("left")
+        if (gid != self._colorbar_gid or label is not None) and axis.labelText != (label or ""):
+            axis.setLabel(label or "")
+        self._colorbar_gid = gid
+        self._sync_colorbar()
+
+    def _sync_colorbar(self) -> None:
+        bar = self._colorbar
+        image = self._plot_items.get(self._colorbar_gid)
+        if bar is None or not isinstance(image, pg.ImageItem):
+            return
+        levels = np.asarray(image.getLevels())
+        if levels.shape != (2,) or not np.isfinite(levels).all():
+            bar.hide()
+            return
+        low, high = map(float, levels)
+        cmap = image.getColorMap() or _GRAY
+        if low > high:
+            low, high = high, low
+            cmap = pg.ColorMap(1 - cmap.pos[::-1], cmap.getColors()[::-1])
+        if bar.colorMap() != cmap:
+            bar.setColorMap(cmap)
+        if bar.levels() != (low, high):
+            bar.setLevels((low, high))
+        bar.show()
+
+    def _style_colorbar(self) -> None:
+        if self._colorbar is not None:
+            pen = CANVAS.as_hex("axis")
+            for name in ("left", "right", "top", "bottom"):
+                axis = self._colorbar.getAxis(name)
+                axis.setPen(pen)
+                axis.setTextPen(pen)
+
+    def _remove_colorbar(self) -> None:
+        if self._colorbar is None:
+            return
+        self._ax.layout.removeItem(self._colorbar)
+        self._ax.layout.setColumnFixedWidth(4, 0)
+        scene = self._colorbar.scene()
+        if scene is not None:
+            scene.removeItem(self._colorbar)
+        self._colorbar = None
+        self._colorbar_gid = None
 
     def plot_bar(
         self,
@@ -636,7 +769,7 @@ class PyQtGraphCanvas(pg.PlotWidget):
         lower = pg.PlotCurveItem(x, np.broadcast_to(y1, x.shape))
         upper = pg.PlotCurveItem(x, np.broadcast_to(y2, x.shape))
         brush = _mk_brush(CANVAS.as_hex("line") if color is None else color)
-        item = pg.FillBetweenItem(lower, upper, brush=brush, pen=edge_color)
+        item = FillBetweenItem(lower, upper, brush=brush, pen=edge_color)
         item.setOpacity(opacity)
         item.setZValue(zorder)
         return self._add_or_replace_item(self._plot_items, gid, item)
@@ -980,14 +1113,34 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         draw: ty.Callable[..., _PlotItem],
         gid: str,
         repaint: bool,
+        *,
+        preserve_view: bool = False,
+        update_aspect: bool = False,
         **options: ty.Any,
     ) -> _PlotItem:
         with QMutexLocker(MUTEX):
-            labels = {key: options.pop(key) for key in ("x_label", "y_label", "z_label") if key in options}
-            item = draw(gid=gid, **options)
             canvas = self.figure
+            previous = self.get_item(gid)
+            visible = previous is None or previous.isVisible()
+            former_colorbar_gid = canvas._colorbar_gid
+            labels = {key: options.pop(key) for key in ("x_label", "y_label", "z_label") if key in options}
+            draw_options = dict(options)
+            if draw in (canvas.plot_add_vline, canvas.plot_add_hline, canvas.plot_add_infline):
+                label = None
+            else:
+                label = draw_options.pop("label", None)
+            if preserve_view and draw == canvas.imshow:
+                draw_options["fit"] = False
+                if not update_aspect:
+                    draw_options["aspect"] = None
+            item = draw(gid=gid, **draw_options)
             other_registry = canvas._annotation_items if canvas._plot_items.get(gid) is item else canvas._plot_items
             canvas._remove_registered_item(other_registry, gid)
+            if preserve_view:
+                item.setVisible(visible)
+            canvas._set_series_label(gid, label, replaced=item is not previous)
+            if canvas._colorbar_gid == gid and former_colorbar_gid != gid and former_colorbar_gid in self._items_state:
+                self._items_state[former_colorbar_gid][1]["colorbar"] = False
             if labels:
                 self.set_labels(**labels)
             self._items_state[gid] = (draw, options)
@@ -999,13 +1152,32 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         item = self.figure._plot_items.get(gid, self.figure._annotation_items.get(gid))
         return item if isinstance(item, QGraphicsItem) else None
 
-    def update_item(self, gid: str, *, repaint: bool = True, **changes: ty.Any) -> QGraphicsItem:
-        """Update a registered plot or annotation, keeping options omitted from changes.
+    def update_item(self, gid: str, *, repaint: bool = True, **changes: ty.Unpack[ItemChanges]) -> QGraphicsItem:
+        """Update a registered item, keeping its visibility, view, and omitted options.
 
         Returns the current native item, which may be a replacement.
+        Axes with automatic ranging enabled continue to follow the data.
         """
         draw, options = self._items_state[gid]
-        return self._draw_item(draw, gid, repaint, **(options | changes))
+        return self._draw_item(
+            draw,
+            gid,
+            repaint,
+            preserve_view=True,
+            update_aspect="aspect" in changes,
+            **(options | changes),
+        )
+
+    def set_item_visible(self, gid: str, visible: bool) -> None:
+        """Show or hide a registered item, keeping its data and styling."""
+        item = self.get_item(gid)
+        if item is None:
+            raise KeyError(gid)
+        item.setVisible(visible)
+
+    def set_legend_visible(self, visible: bool, *, offset: tuple[int, int] | None = None) -> None:
+        """Show or hide series labels and optionally change their corner offset."""
+        self.figure.set_legend_visible(visible, offset=offset)
 
     def plot(
         self,
@@ -1014,7 +1186,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         repaint: bool = True,
         forced_kwargs: dict | None = None,
         gid: str = "__base__",
-        **kwargs: ty.Any,
+        **kwargs: ty.Unpack[LineOptions],
     ) -> pg.PlotDataItem:
         """Draw a line with color, width, style, opacity, and zorder options.
 
@@ -1024,7 +1196,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         if y is None:
             y = np.asarray(x)
             x = np.arange(y.size)
-        keys = ("color", "width", "style", "opacity", "zorder", "x_label", "y_label")
+        keys = ("color", "width", "style", "opacity", "zorder", "x_label", "y_label", "label")
         options = {key: kwargs[key] for key in keys if key in kwargs}
         options.setdefault("color", CANVAS.as_hex("line"))
         item = self._draw_item(
@@ -1038,9 +1210,16 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         self.figure.set_xy_line_limits()
         return item
 
-    def update(self, x: ArrayLike, y: ArrayLike, repaint: bool = True, **kwargs: ty.Any) -> pg.PlotDataItem:
+    def update(
+        self,
+        x: ArrayLike,
+        y: ArrayLike,
+        repaint: bool = True,
+        *,
+        gid: str = "__base__",
+        **kwargs: ty.Unpack[LineOptions],
+    ) -> pg.PlotDataItem:
         """Update an existing line by gid and retain its styling."""
-        gid = kwargs.pop("gid", "__base__")
         draw, options = self._items_state[gid]
         if draw != self.figure.plot_1d_add:
             raise TypeError(f"Item {gid!r} is not a line. Use update_item for other plot types.")  # noqa: TRY003
@@ -1049,6 +1228,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
             gid,
             repaint,
             **(options | kwargs | {"x": np.asarray(x), "y": np.asarray(y)}),
+            preserve_view=True,
         )
 
     def scatter(
@@ -1057,7 +1237,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         y: ArrayLike,
         repaint: bool = True,
         gid: str = "__scatter__",
-        **kwargs: ty.Any,
+        **kwargs: ty.Unpack[ScatterOptions],
     ) -> pg.ScatterPlotItem:
         """Draw points with scalar or per-point colors and sizes, plus marker and edge options."""
         kwargs.setdefault("color", CANVAS.as_hex("scatter"))
@@ -1068,9 +1248,9 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         image: ArrayLike,
         repaint: bool = True,
         gid: str = "__image__",
-        **kwargs: ty.Any,
+        **kwargs: ty.Unpack[ImageOptions],
     ) -> pg.ImageItem:
-        """Draw an image with optional cmap, levels, opacity, rect, and aspect."""
+        """Draw an image and optionally show its intensity scale with colorbar=True."""
         return self._draw_item(self.figure.imshow, gid, repaint, image=np.asarray(image), **kwargs)
 
     def bar(
@@ -1080,7 +1260,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         *,
         gid: str = "bar",
         repaint: bool = True,
-        **options: ty.Any,
+        **options: ty.Unpack[BarOptions],
     ) -> pg.BarGraphItem:
         """Draw bars centered at x. Customize width, bottom, color, edge_color, opacity, or zorder."""
         return self._draw_item(self.figure.plot_bar, gid, repaint, x=x, height=height, **options)
@@ -1092,7 +1272,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         bins: int | str | ArrayLike = 10,
         gid: str = "hist",
         repaint: bool = True,
-        **options: ty.Any,
+        **options: ty.Unpack[HistogramOptions],
     ) -> pg.BarGraphItem:
         """Draw a histogram with bins, value_range, density, weights, and bar styling."""
         return self._draw_item(self.figure.plot_histogram, gid, repaint, values=values, bins=bins, **options)
@@ -1105,7 +1285,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         where: ty.Literal["pre", "post", "edges"] = "post",
         gid: str = "step",
         repaint: bool = True,
-        **options: ty.Any,
+        **options: ty.Unpack[LineOptions],
     ) -> pg.PlotCurveItem:
         """Draw a step plot with where='pre', 'post', or 'edges' and line styling."""
         return self._draw_item(self.figure.plot_step, gid, repaint, x=x, y=y, where=where, **options)
@@ -1118,7 +1298,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         *,
         gid: str = "band",
         repaint: bool = True,
-        **options: ty.Any,
+        **options: ty.Unpack[FillOptions],
     ) -> pg.FillBetweenItem:
         """Shade between two curves or scalar boundaries with color, edge_color, opacity, and zorder."""
         return self._draw_item(self.figure.plot_fill_between, gid, repaint, x=x, y1=y1, y2=y2, **options)
@@ -1132,7 +1312,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         yerr: ArrayLike | None = None,
         gid: str = "errorbar",
         repaint: bool = True,
-        **options: ty.Any,
+        **options: ty.Unpack[ErrorBarOptions],
     ) -> pg.ErrorBarItem:
         """Draw error bars. Pass a scalar, a vector, or a pair of lower and upper error vectors."""
         return self._draw_item(self.figure.plot_errorbar, gid, repaint, x=x, y=y, xerr=xerr, yerr=yerr, **options)
@@ -1148,7 +1328,7 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         label: str = "",
     ) -> pg.PlotDataItem:
         """Add a secondary line."""
-        return self.plot(x, y, repaint=repaint, gid=gid, color=color, zorder=zorder)
+        return self.plot(x, y, repaint=repaint, gid=gid, color=color, zorder=zorder, label=label)
 
     def add_centroids(self, x: np.ndarray, y: np.ndarray, gid: str, repaint: bool = True) -> pg.ScatterPlotItem:
         """Add centroid markers."""
@@ -1206,12 +1386,16 @@ class ViewPyQtGraphCanvas(_BasePyQtGraphView):
         self.figure.PLOT_TYPE = None
 
     def reset(self) -> None:
-        """Rebuild the registered items from their most recent plotting options."""
+        """Rebuild registered items while keeping their visibility and display settings."""
         with QMutexLocker(MUTEX):
-            self.figure.clear()
-            for gid, (draw, options) in self._items_state.items():
-                draw(gid=gid, **options)
-            self.figure.repaint(True)
+            visibility = {
+                gid: item.isVisible() for gid in self._items_state if (item := self.get_item(gid)) is not None
+            }
+            self.figure._clear_plots()
+        for gid, (draw, options) in list(self._items_state.items()):
+            item = self._draw_item(draw, gid, False, preserve_view=True, **options)
+            item.setVisible(visibility.get(gid, True))
+        self.figure.repaint()
 
 
 class ViewPyQtGraphLine(_BasePyQtGraphView):
