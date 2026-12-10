@@ -31,6 +31,11 @@ install_mode_enum_compatibility()
 # This is required because we've added several new layer types that have custom icons associated with them.
 napari.resources._icons.ICONS.update(ICONS)
 
+# qtextra only syncs napari's icon colour when napari is already loaded, so sync it now that it is
+from qtextra.config import THEMES  # noqa: E402
+
+THEMES.sync_napari_icons()
+
 
 from qtextraplot._napari.image.wrapper import NapariImageView  # noqa: E402
 
