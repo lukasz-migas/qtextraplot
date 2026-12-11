@@ -2,7 +2,9 @@
 
 import os
 import tempfile
+from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import appdirs
 import platformdirs
@@ -85,6 +87,53 @@ def _set_qt_api():
     """Ensure a QApplication is available before any test (pytest-qt handles teardown)."""
     # pytest-qt creates a QApplication automatically via the `qtbot` fixture.
     # This fixture is here to document the intent, not to create a second one.
+
+
+@pytest.fixture(autouse=True)
+def _hold_qtbot_widgets(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """Keep widgets registered with ``qtbot.addWidget`` alive until pytest-qt closes them in teardown.
+
+    pytest-qt only keeps weak references, so a parent widget held by nothing but the test function is deleted,
+    together with its children, as soon as the test returns. A child that was registered as well is then closed
+    through a wrapper whose Qt object is gone. Same approach as the qtextra test suite.
+    """
+    import pytestqt.plugin
+    from pytestqt.qtbot import QtBot
+
+    held: list[Any] = []
+    add_widget = QtBot.addWidget
+    close_widgets = pytestqt.plugin._close_widgets
+
+    def _add_widget(self: QtBot, widget: Any, *args: Any, **kwargs: Any) -> None:
+        held.append(widget)
+        add_widget(self, widget, *args, **kwargs)
+
+    def _close_live_widgets(item: pytest.Item) -> None:
+        # drop widgets Qt already deleted during the test before pytest-qt tries to close them
+        widgets = getattr(item, "qt_widgets", None)
+        if widgets:
+            item.qt_widgets = [(ref, func) for ref, func in widgets if not _is_deleted(ref())]
+        close_widgets(item)
+
+    monkeypatch.setattr(QtBot, "addWidget", _add_widget)
+    monkeypatch.setattr(pytestqt.plugin, "_close_widgets", _close_live_widgets)
+    yield
+    held.clear()
+
+
+def _is_deleted(widget: Any) -> bool:
+    """Return whether the Qt object behind a wrapper no longer exists."""
+    if widget is None:
+        return True
+    from qtpy import API_NAME
+
+    if API_NAME.startswith("PySide"):
+        import shiboken6
+
+        return not shiboken6.isValid(widget)
+    from qtpy import sip
+
+    return sip.isdeleted(widget)
 
 
 @pytest.fixture

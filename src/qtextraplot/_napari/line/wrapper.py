@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import typing as ty
 from contextlib import suppress
+from weakref import WeakSet
 
 import numpy as np
 from koyo.secret import get_short_hash
@@ -55,7 +56,8 @@ class NapariLineView(ViewerBase):
     # define plot type
     PLOT_TYPE = "line"
 
-    _instances: ty.ClassVar[list] = []
+    # weak, so a view destroyed with its parent widget (without `close`) is not kept alive, viewer and all
+    _instances: ty.ClassVar[WeakSet[NapariLineView]] = WeakSet()
 
     def __init__(
         self,
@@ -118,12 +120,11 @@ class NapariLineView(ViewerBase):
         self.viewer.text_overlay.position = "top_right"
 
         # own instances
-        self._instances.append(self)
+        self._instances.add(self)
 
     def close(self) -> None:
         """Close the view instance."""
-        with suppress(ValueError):
-            self._instances.remove(self)
+        self._instances.discard(self)
         super().close()
 
     def connect_click(
