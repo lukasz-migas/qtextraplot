@@ -1,6 +1,7 @@
 """Layer buttons."""
 
 import typing as ty
+from weakref import proxy
 
 import qtextra.helpers as hp
 from qtextra.widgets.qt_button_icon import QtImagePushButton
@@ -36,6 +37,8 @@ class QtLayerButtons(QFrame):
     def __init__(self, viewer):
         super().__init__()
         self.viewer = viewer
+        # Qt can retain signal callbacks after deleting the button and its parent.
+        viewer_ref = proxy(viewer)
 
         self.delete_btn = make_qta_btn(
             self,
@@ -51,27 +54,27 @@ class QtLayerButtons(QFrame):
             self,
             "new_points",
             "Add new points layer",
-            func=lambda: self.viewer.add_points(
+            func=lambda: viewer_ref.add_points(
                 ndim=2,
-                scale=self.viewer.layers.extent.step,
+                scale=viewer_ref.layers.extent.step,
             ),
         )
         self.new_shapes_btn = make_qta_btn(
             self,
             "new_shapes",
             "Add new shapes layer",
-            func=lambda: self.viewer.add_shapes(
+            func=lambda: viewer_ref.add_shapes(
                 ndim=2,
-                scale=self.viewer.layers.extent.step,
+                scale=viewer_ref.layers.extent.step,
             ),
         )
         self.new_v_infline_btn = make_qta_btn(
             self,
             "new_inf_line",
             "Add new vertical infinite line layer",
-            func=lambda: self.viewer.add_inf_line(
+            func=lambda: viewer_ref.add_inf_line(
                 [0],
-                scale=self.viewer.layers.extent.step,
+                scale=viewer_ref.layers.extent.step,
                 orientation="vertical",
             ),
         )
@@ -111,12 +114,13 @@ class QtViewerButtons(QFrame):
         super().__init__()
 
         self.viewer = viewer
+        viewer_ref = proxy(viewer)
 
         self.resetViewButton = make_qta_btn(
             self,
             "home",
             "Reset view",
-            func=lambda: self.viewer.reset_view(),
+            func=lambda: viewer_ref.reset_view(),
         )
 
         layout = QHBoxLayout()
