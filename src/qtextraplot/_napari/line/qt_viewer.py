@@ -21,6 +21,7 @@ from qtpy.QtCore import QCoreApplication, QEvent, Qt
 from qtpy.QtGui import QGuiApplication
 from qtpy.QtWidgets import QWidget
 
+from qtextraplot._napari._layer_visibility import bind_layer_visibility_shortcut
 from qtextraplot._napari._qt_viewer_utils import (
     QtViewerInstanceTracker,
     calc_status_from_cursor,
@@ -155,6 +156,7 @@ class QtViewer(QtViewerInstanceTracker, QWidget):
         self.controls = QtLayerControlsContainer(self, self.viewer)
         # widget showing current layers
         self.layers = QtLayerList(self.viewer.layers)
+        bind_layer_visibility_shortcut(self.layers, self.viewer.layers)
         # widget showing layer buttons (e.g. add new shape)
         self.layerButtons = QtLayerButtons(self.viewer)
         # viewer buttons to control 2d/3d, grid, transpose, etc

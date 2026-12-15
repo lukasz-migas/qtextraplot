@@ -6,6 +6,8 @@ import qtextra.helpers as hp
 from qtextra.widgets.qt_button_icon import QtImagePushButton
 from qtpy.QtWidgets import QFrame, QHBoxLayout
 
+from qtextraplot._napari._layer_visibility import LayerVisibilityButtons
+
 
 def make_qta_btn(parent, icon_name: str, tooltip: str, **kwargs: ty.Any) -> QtImagePushButton:
     """Make a button with an icon from QtAwesome."""
@@ -41,12 +43,9 @@ class QtLayerButtons(QFrame):
             tooltip="Delete selected layers",
             func=self.viewer.layers.remove_selected,
         )
-        self.hide_btn = make_qta_btn(
-            self,
-            "visible_on",
-            tooltip="Toggle visibility of the selected layers",
-            func=self.viewer.layers.toggle_selected_visibility,
-        )
+        self._visibility_buttons = LayerVisibilityButtons(self, self.viewer.layers)
+        self.hide_btn = self._visibility_buttons.hide_btn
+        self.solo_btn = self._visibility_buttons.solo_btn
 
         self.new_points_btn = make_qta_btn(
             self,
@@ -84,6 +83,7 @@ class QtLayerButtons(QFrame):
         layout.addWidget(self.new_points_btn)
         layout.addWidget(self.new_v_infline_btn)
         layout.addStretch(0)
+        layout.addWidget(self.solo_btn)
         layout.addWidget(self.hide_btn)
         layout.addWidget(self.delete_btn)
         self.setLayout(layout)
