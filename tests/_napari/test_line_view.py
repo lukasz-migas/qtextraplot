@@ -307,6 +307,20 @@ def test_line_view_close_removes_instance(qtbot, _mock_opengl_capabilities) -> N
     assert view not in NapariLineView._instances
 
 
+def test_line_view_layer_buttons(qtbot: QtBot, _mock_opengl_capabilities: None) -> None:
+    """Layer and reset buttons remain usable while the viewer is alive."""
+    view = NapariLineView(None, add_toolbars=False, connect_theme=False)
+    qtbot.addWidget(view.widget)
+
+    buttons = view.widget.layerButtons
+    buttons.new_points_btn.click()
+    buttons.new_shapes_btn.click()
+    buttons.new_v_infline_btn.click()
+    view.widget.viewerButtons.resetViewButton.click()
+
+    assert len(view.viewer.layers) == 3
+
+
 def test_line_view_is_released_with_its_parent(qtbot, _mock_opengl_capabilities) -> None:
     """A view whose parent is destroyed without `close` must not stay in memory with its viewer and canvas."""
     parent = QWidget()
