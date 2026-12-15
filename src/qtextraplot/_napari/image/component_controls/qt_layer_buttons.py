@@ -234,6 +234,7 @@ class QtViewerButtons(QFrame):
 
         # popup and show
         pop = QtPopup(self)
+        pop.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         pop.frame.setLayout(layout)
         pop.show_above_mouse()
 

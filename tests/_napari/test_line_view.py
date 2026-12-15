@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import gc
+import weakref
 from pathlib import Path
 
 import numpy as np
@@ -20,7 +22,7 @@ from napari._qt.dialogs.screenshot_dialog import ScreenshotDialog  # noqa: E402
 from napari.components import LayerList  # noqa: E402
 from napari_plot.viewer import ViewerModel  # noqa: E402
 from pytestqt.qtbot import QtBot  # noqa: E402
-from qtpy.QtCore import QPoint, Qt  # noqa: E402
+from qtpy.QtCore import QCoreApplication, QEvent, QPoint, Qt  # noqa: E402
 from qtpy.QtGui import QImage  # noqa: E402
 from qtpy.QtWidgets import QWidget  # noqa: E402
 
@@ -303,6 +305,25 @@ def test_line_view_close_removes_instance(qtbot, _mock_opengl_capabilities) -> N
     assert view in NapariLineView._instances
     view.close()
     assert view not in NapariLineView._instances
+
+
+def test_line_view_is_released_with_its_parent(qtbot, _mock_opengl_capabilities) -> None:
+    """A view whose parent is destroyed without `close` must not stay in memory with its viewer and canvas."""
+    parent = QWidget()
+    view = NapariLineView(parent, add_toolbars=False, connect_theme=False)
+    view.viewer.add_line(np.c_[np.arange(5), np.arange(5)], name="line")
+    view_ref, viewer_ref, widget_ref = weakref.ref(view), weakref.ref(view.viewer), weakref.ref(view.widget)
+
+    del view
+    parent.deleteLater()
+    for _ in range(3):
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
+        gc.collect()
+
+    assert view_ref() is None
+    assert viewer_ref() is None
+    assert widget_ref() is None
+    assert len(NapariLineView._instances) == 0
 
 
 def test_line_view_histogram_uses_bar_centers(qtbot, _mock_opengl_capabilities) -> None:
