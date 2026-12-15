@@ -50,8 +50,16 @@ class QtViewerInstanceTracker:
         the viewer model they observe. This runs on ``destroyed`` rather than in ``closeEvent`` because a viewer
         embedded in another window is destroyed with that window without ever receiving a close event.
         """
+        # PyQt can retain the connected callable after destruction. Strong references to helper widgets here
+        # would keep the viewer and its model alive through their back references.
         self.destroyed.connect(  # type: ignore[attr-defined]
-            partial(_release_viewer, weakref.ref(self), self._registries, type(self), widgets),
+            partial(
+                _release_viewer,
+                weakref.ref(self),
+                self._registries,
+                type(self),
+                tuple(weakref.ref(widget) for widget in widgets if widget is not None),
+            ),
         )
 
     def _stop_worker_threads(self) -> None:
@@ -66,7 +74,7 @@ def _release_viewer(
     viewer_ref: weakref.ref,
     registries: tuple[list[QWidget], ...],
     tracker: type[QtViewerInstanceTracker],
-    widgets: tuple[QWidget | None, ...],
+    widgets: tuple[weakref.ref[QWidget], ...],
     *_args: ty.Any,
 ) -> None:
     """Remove a destroyed viewer from its registries and delete helper widgets that were never given a parent."""
@@ -75,7 +83,8 @@ def _release_viewer(
         for registry in registries:
             registry[:] = [instance for instance in registry if instance is not viewer]
         tracker._instance_index = min(tracker._instance_index, len(tracker._instances) - 1)
-    for widget in widgets:
+    for widget_ref in widgets:
+        widget = widget_ref()
         if widget is None:
             continue
         # the wrapper raises RuntimeError if Qt already deleted the underlying object
