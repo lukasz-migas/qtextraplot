@@ -19,6 +19,8 @@ def test_layer_visibility_controls(
     view = view_type(connect_theme=False)
     widget = view.widget
     qtbot.addWidget(widget)
+    widget.show()
+    qtbot.waitExposed(widget)
     layers = view.viewer.layers
     first = view.viewer.add_points([[0, 0]])
     second = view.viewer.add_points([[1, 1]], visible=False)
@@ -26,6 +28,10 @@ def test_layer_visibility_controls(
 
     widget.on_open_controls_dialog()
     layer_list = widget.layers
+    dialog = layer_list.window()
+    with qtbot.waitActive(dialog):
+        dialog.raise_()
+        dialog.activateWindow()
     layer_list.setFocus()
     qtbot.waitUntil(layer_list.hasFocus)
 
