@@ -5,6 +5,7 @@ from __future__ import annotations
 import typing as ty
 from contextlib import suppress
 
+from napari._vispy.layers.tiled_image import TiledImageNode
 from napari.layers import Image
 
 from qtextraplot._napari.image._vispy.compare import (
@@ -41,6 +42,8 @@ class LayerComparison:
     Only the vispy nodes are changed. Layer properties such as opacity, blending, colormap and order keep their
     values and take effect again when the mode returns to "none". Other visible image layers drawn between the two
     layers also take part in the difference, so hide them for a clean difference view.
+
+    The comparison only applies to the 2D view. In the 3D view both layers are drawn as usual.
 
     Parameters
     ----------
@@ -100,6 +103,8 @@ class LayerComparison:
 
     @orientation.setter
     def orientation(self, value: Orientation) -> None:
+        if value not in ("vertical", "horizontal"):
+            raise ValueError(f"Invalid orientation '{value}', expected 'vertical' or 'horizontal'.")  # noqa: TRY003
         self._orientation = value
         self._update_filters(SwipeFilter, orientation=value)
 
@@ -164,8 +169,13 @@ class LayerComparison:
     def _override_blending(self, layer: Image, gl_state: dict[str, ty.Any]) -> None:
         """Replace the blending napari sets, which it re-applies on reorder, visibility and display changes."""
         vispy_layer = self._vispy_layer(layer)
+        nodes = self._nodes(vispy_layer)  # type: ignore[arg-type]
 
         def _on_blending_change(_event: ty.Any = None) -> None:
+            if vispy_layer.node not in nodes:
+                # the 3D node has no comparison filter, so it keeps the blending of napari
+                type(vispy_layer)._on_blending_change(vispy_layer)
+                return
             vispy_layer.node.set_gl_state(**gl_state)
             self._sync_order()
             vispy_layer.node.update()
@@ -193,6 +203,10 @@ class LayerComparison:
             # the top layer replaces whatever is drawn below it, so other layers do not add to the difference
             self._override_blending(top, OPAQUE_GL_STATE)
             self._override_blending(bottom, SUBTRACT_GL_STATE)
+            for node in self._nodes(self._vispy_layer(bottom)):  # type: ignore[arg-type]
+                if isinstance(node, TiledImageNode):
+                    # vispy draws each tile twice, from this node and as its child, which would subtract it twice
+                    node.draw = lambda: None
         self._redraw()
 
     def _sync_order(self) -> None:
@@ -225,6 +239,8 @@ class LayerComparison:
         layers = self._view.viewer.layers
         for layer, vispy_layer in self._patched:
             vispy_layer.__dict__.pop("_on_blending_change", None)
+            for node in self._nodes(vispy_layer):
+                node.__dict__.pop("draw", None)
             if layer in layers:
                 # napari draws layers in list order
                 self._set_order(vispy_layer.node, layers.index(layer))
