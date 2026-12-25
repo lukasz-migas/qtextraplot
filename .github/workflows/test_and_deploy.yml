@@ -49,7 +49,7 @@ jobs:
           qt: true
 
       - name: Test
-        run: uv run coverage run -p -m pytest -v --color=yes
+        run: uv run coverage run -p -m pytest -v --color=yes --log-cli-level=WARNING
 
       - name: Upload coverage
         uses: actions/upload-artifact@v7
