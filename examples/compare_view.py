@@ -48,7 +48,7 @@ normalized = raw / row_signal * np.median(row_signal)
 app = QApplication([])
 
 view = QtCompareView(colormap=make_colormap(COLORS), contrast_limits=(0, float(np.nanpercentile(raw, 99.5))))
-view.set_images(raw, normalized, left_name="Raw", right_name="Normalized")
+view.setImages(raw, normalized, left_name="Raw", right_name="Normalized")
 view.setWindowTitle("Row normalization")
 view.resize(860, 600)
 THEMES.apply(view)

@@ -91,12 +91,12 @@ legend.evt_visibility_changed.connect(show_layers)
   only that entry.
 - Hidden entries have a hollow marker and muted text, so they can be told apart without seeing the colour.
 - `evt_visibility_changed` is emitted once per operation, with the visibility of all entries. This also holds for changes
-  made in code. `set_items` does not emit it.
+  made in code. `setItems` does not emit it.
 - `orientation="flow"` wraps the entries and asks the layout for the height it needs. `"vertical"` is a scrolling list.
 - The search box appears for more than 12 entries. It only filters what is listed: Show all, Hide all and Invert apply to
   every entry.
 - To place the legend over a plot, make it a child of the plot widget and move it. It paints the theme background.
-- `to_image()` draws the whole legend, also the part that is scrolled out of view.
+- `toImage()` draws the whole legend, also the part that is scrolled out of view.
 
 ## API
 
@@ -111,7 +111,7 @@ legend.evt_visibility_changed.connect(show_layers)
 | `visible` | `True` | Whether the entry is shown in the plot |
 | `marker` | `"square"` | `"square"`, `"circle"` or `"line"` |
 
-Items cannot be modified in place, use `update_item`.
+Items cannot be modified in place, use `updateItem`.
 
 ### `QtLegend` constructor
 
@@ -137,12 +137,12 @@ Items cannot be modified in place, use `update_item`.
 
 | Method | Description |
 | --- | --- |
-| `set_items(items)`, `items()`, `item(key)` | Replace or return the entries |
-| `update_item(key, **changes)` | Change fields of one entry |
-| `set_color(key, color)` | Change the colour of one entry |
-| `set_visible(key, visible)` | Show or hide one entry |
-| `visible_keys()`, `visibility()` | Return the visible keys, or the visibility of every key |
+| `setItems(items)`, `items()`, `item(key)` | Replace or return the entries |
+| `updateItem(key, **changes)` | Change fields of one entry |
+| `setColor(key, color)` | Change the colour of one entry |
+| `setItemVisible(key, visible)` | Show or hide one entry |
+| `visibleKeys()`, `visibility()` | Return the visible keys, or the visibility of every key |
 | `solo(key)` | Show only one entry, or bring back the earlier visibility |
-| `show_all()`, `hide_all()`, `invert()` | Change all entries |
-| `to_image(background=None, scale=2, include_hidden=False)` | Draw the legend as a `QImage` |
-| `copy_to_clipboard()` | Copy the legend as an image |
+| `showAll()`, `hideAll()`, `invert()` | Change all entries |
+| `toImage(background=None, scale=2, include_hidden=False)` | Draw the legend as a `QImage` |
+| `copyToClipboard()` | Copy the legend as an image |

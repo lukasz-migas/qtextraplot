@@ -22,7 +22,7 @@ cards = QtStatCards(
     selectable=True,
 )
 cards.evt_selection_changed.connect(table.filter_by_key)  # your own function, gets the key or None
-cards.update_stat("fdr", value=212, hint="")
+cards.updateStat("fdr", value=212, hint="")
 ```
 
 ## Notes
@@ -38,7 +38,7 @@ cards.update_stat("fdr", value=212, hint="")
 - With `selectable=True`, click a card or press Enter or Space to select it, and again to clear the selection. Tab moves
   between the cards. Without it, the cards do not react to clicks and do not take focus.
 - The context menu copies one value, or all of them as a table for a spreadsheet. Copied values are not rounded.
-- `update_stat` and `set_stats` keep the existing cards, so frequent updates do not flicker.
+- `updateStat` and `setStats` keep the existing cards, so frequent updates do not flicker.
 
 ## API
 
@@ -57,7 +57,7 @@ cards.update_stat("fdr", value=212, hint="")
 | `hint` | `""` | Explanation, or the reason why a value is missing |
 | `format` | `None` | `"compact"`, a format spec such as `",.2f"`, or a function that returns the text |
 
-Stats cannot be modified in place, use `update_stat`.
+Stats cannot be modified in place, use `updateStat`.
 
 ### `QtStatCards` constructor
 
@@ -79,7 +79,7 @@ Stats cannot be modified in place, use `update_stat`.
 
 | Method | Description |
 | --- | --- |
-| `set_stats(stats)`, `stats()`, `clear()` | Replace, return or remove all stats |
-| `update_stat(key, **changes)`, `stat(key)` | Change fields of one stat, or return it |
-| `selected`, `set_selected(key)` | Key of the selected card, and how to change it |
-| `copy_value(key)`, `copy_all()`, `to_tsv()` | Copy or return the values |
+| `setStats(stats)`, `stats()`, `clear()` | Replace, return or remove all stats |
+| `updateStat(key, **changes)`, `stat(key)` | Change fields of one stat, or return it |
+| `selected()`, `setSelected(key)` | Key of the selected card, and how to change it |
+| `copyValue(key)`, `copyAll()`, `toTsv()` | Copy or return the values |

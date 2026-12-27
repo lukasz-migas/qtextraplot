@@ -543,10 +543,10 @@ class QtStatCards(QWidget):
         policy.setHeightForWidth(True)
         self.setSizePolicy(policy)
         THEMES.evt_theme_changed.connect(self._on_theme_changed)
-        self.set_stats(stats or ())
+        self.setStats(stats or ())
 
     # Stats -----------------------------------------------------------------------------------------------------------
-    def set_stats(self, stats: Iterable[Stat]) -> None:
+    def setStats(self, stats: Iterable[Stat]) -> None:
         """Replace all stats. Cards with a known key are updated in place and keep the selection."""
         new: dict[Hashable, Stat] = {}
         for stat in stats:
@@ -573,10 +573,10 @@ class QtStatCards(QWidget):
         for card in cards.values():
             card.show()
         if self._selected not in cards:
-            self.set_selected(None)
+            self.setSelected(None)
 
-    def update_stat(self, key: Hashable, **changes: ty.Any) -> None:
-        """Change fields of one stat, for example ``update_stat("pixels", value=10, status="ok")``."""
+    def updateStat(self, key: Hashable, **changes: ty.Any) -> None:
+        """Change fields of one stat, for example ``updateStat("pixels", value=10, status="ok")``."""
         card = self._cards[key]
         card.set_stat(replace(card.stat, **changes))
         self._relayout()
@@ -591,15 +591,14 @@ class QtStatCards(QWidget):
 
     def clear(self) -> None:
         """Remove all cards."""
-        self.set_stats(())
+        self.setStats(())
 
     # Selection -------------------------------------------------------------------------------------------------------
-    @property
     def selected(self) -> Hashable | None:
         """Key of the selected card, or None."""
         return self._selected
 
-    def set_selected(self, key: Hashable | None) -> None:
+    def setSelected(self, key: Hashable | None) -> None:
         """Select a card, or clear the selection with None."""
         if key is not None and key not in self._cards:
             raise KeyError(key)
@@ -614,10 +613,10 @@ class QtStatCards(QWidget):
         self.evt_clicked.emit(key)
         # a listener may have replaced the stats
         if key in self._cards:
-            self.set_selected(None if key == self._selected else key)
+            self.setSelected(None if key == self._selected else key)
 
     # Copy ------------------------------------------------------------------------------------------------------------
-    def to_tsv(self) -> str:
+    def toTsv(self) -> str:
         """Return all stats as tab separated text with unrounded values."""
         rows = [("Title", "Value", "Unit", "Reference", "Status")]
         for stat in self.stats():
@@ -626,28 +625,28 @@ class QtStatCards(QWidget):
             rows.append((stat.title, value, stat.unit, reference, stat.status or ""))
         return "\n".join("\t".join(" ".join(cell.split()) for cell in row) for row in rows)
 
-    def copy_all(self) -> None:
+    def copyAll(self) -> None:
         """Copy all stats as a table that can be pasted into a spreadsheet."""
-        hp.copy_text_to_clipboard(self.to_tsv())
+        hp.copy_text_to_clipboard(self.toTsv())
 
-    def copy_value(self, key: Hashable) -> None:
+    def copyValue(self, key: Hashable) -> None:
         """Copy the unrounded value of one stat."""
         stat = self.stat(key)
         hp.copy_text_to_clipboard("" if stat.is_missing else str(stat.value))
 
-    def make_menu(self, key: Hashable | None = None) -> QMenu:
+    def makeMenu(self, key: Hashable | None = None) -> QMenu:
         """Return the context menu for one card, or for the space between cards when ``key`` is None."""
         menu = hp.make_menu(self)
         if key is not None:
             missing = self.stat(key).is_missing
-            hp.make_menu_item(menu, "Copy value", menu=menu, func=lambda: self.copy_value(key), disabled=missing)
-        hp.make_menu_item(menu, "Copy all as table", menu=menu, func=self.copy_all, disabled=not self._cards)
+            hp.make_menu_item(menu, "Copy value", menu=menu, func=lambda: self.copyValue(key), disabled=missing)
+        hp.make_menu_item(menu, "Copy all as table", menu=menu, func=self.copyAll, disabled=not self._cards)
         return menu
 
     def contextMenuEvent(self, event: QContextMenuEvent) -> None:
         """Show the menu for the card under the pointer."""
         key = next((key for key, card in self._cards.items() if card.geometry().contains(event.pos())), None)
-        hp.delete_menu_on_hide(self.make_menu(key)).popup(event.globalPos())
+        hp.delete_menu_on_hide(self.makeMenu(key)).popup(event.globalPos())
 
     # Layout ----------------------------------------------------------------------------------------------------------
     def _n_columns(self, width: int) -> int:

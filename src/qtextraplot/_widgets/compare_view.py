@@ -859,7 +859,7 @@ class QtCompareView(QWidget):
         self._blink_timer.timeout.connect(self._on_blink)
 
         self._canvas = _CompareCanvas(self)
-        self._canvas.evt_position_changed.connect(self.set_position)
+        self._canvas.evt_position_changed.connect(self.setPosition)
         self._canvas.evt_view_changed.connect(self.evt_view_changed)
         self._canvas.evt_hover.connect(self.evt_hover)
         self.setFocusProxy(self._canvas)
@@ -867,7 +867,7 @@ class QtCompareView(QWidget):
         self._toolbar.setVisible(show_toolbar)
         hp.make_v_layout(self._toolbar, self._canvas, stretch_id=1, spacing=4, margin=0, parent=self)
 
-        self.set_contrast_limits(contrast_limits, contrast)
+        self.setContrastLimits(contrast_limits, contrast)
         self._check_mode(mode)
         self._canvas.mode = mode
         self._sync_toolbar()
@@ -877,7 +877,8 @@ class QtCompareView(QWidget):
         self._mode_toggle = hp.make_toggle(toolbar, *COMPARE_VIEW_MODES.values(), value="Swipe")
         self._mode_toggle.setFixedHeight(32)
         self._mode_toggle.setStyleSheet("QLabel { padding: 0px 6px; }")  # keeps the text off the edges
-        for index, (button, tooltip) in enumerate(zip(self._mode_toggle.buttons, MODE_TOOLTIPS.values())):
+        buttons = self._mode_toggle.button_group.buttons()
+        for index, (button, tooltip) in enumerate(zip(buttons, MODE_TOOLTIPS.values())):
             button.setToolTip(f"{tooltip} (press {index + 1})")
         self._mode_toggle.button_group.idClicked.connect(self._on_mode_clicked)
 
@@ -897,7 +898,7 @@ class QtCompareView(QWidget):
             tooltip="Time for which each image is shown",
             expand=False,
             keyboard_tracking=False,
-            func=self.set_blink_interval,
+            func=self.setBlinkInterval,
         )
         self._squares_spin = hp.make_int_spin_box(
             toolbar,
@@ -907,7 +908,7 @@ class QtCompareView(QWidget):
             tooltip="Number of squares along the longer side of the images",
             expand=False,
             keyboard_tracking=False,
-            func=self.set_squares,
+            func=self.setSquares,
         )
         self._interval_spin.setFixedSize(134, 26)
         self._squares_spin.setFixedSize(164, 26)
@@ -943,7 +944,7 @@ class QtCompareView(QWidget):
         return toolbar
 
     # Images ----------------------------------------------------------------------------------------------------------
-    def set_images(
+    def setImages(
         self,
         left: np.ndarray,
         right: np.ndarray,
@@ -979,13 +980,12 @@ class QtCompareView(QWidget):
         self._sync_toolbar()
         self._canvas.fit()
 
-    @property
-    def contrast_limits(self) -> tuple[Limits, Limits] | None:
+    def contrastLimits(self) -> tuple[Limits, Limits] | None:
         """Limits applied to the left and right image, or None without images."""
         pair = self._canvas.pair
         return None if pair is None else pair.limits(self._fixed_limits, self._contrast)
 
-    def set_contrast_limits(self, limits: ty.Sequence[float] | None = None, contrast: Contrast = "shared") -> None:
+    def setContrastLimits(self, limits: ty.Sequence[float] | None = None, contrast: Contrast = "shared") -> None:
         """Set the limits of both 2D images; None uses the "shared" or "individual" finite range of the images."""
         if contrast not in ("shared", "individual"):
             raise ValueError(f"Invalid contrast '{contrast}', expected 'shared' or 'individual'.")  # noqa: TRY003
@@ -993,13 +993,13 @@ class QtCompareView(QWidget):
         self._contrast = contrast
         self._apply_display()
 
-    def set_colormap(self, colormap: str | np.ndarray | None) -> None:
+    def setColormap(self, colormap: str | np.ndarray | None) -> None:
         """Set the colors of 2D images: None for grayscale, an (N, 3) or (N, 4) array, or a colormap name."""
         self._lut = _make_lut(colormap)
         self._apply_display()
 
     def _apply_display(self) -> None:
-        limits = self.contrast_limits
+        limits = self.contrastLimits()
         if self._canvas.pair is not None and limits is not None:
             self._canvas.pair.set_display(limits, self._lut)
             self._canvas.update()
@@ -1010,15 +1010,14 @@ class QtCompareView(QWidget):
         if mode not in COMPARE_VIEW_MODES:
             raise ValueError(f"Invalid comparison mode '{mode}', expected one of {tuple(COMPARE_VIEW_MODES)}.")  # noqa: TRY003
 
-    @property
     def mode(self) -> CompareViewMode:
         """Current comparison mode."""
         return self._canvas.mode
 
-    def set_mode(self, mode: CompareViewMode) -> None:
+    def setMode(self, mode: CompareViewMode) -> None:
         """Set the comparison mode."""
         self._check_mode(mode)
-        if mode == self.mode:
+        if mode == self.mode():
             return
         self._canvas.mode = mode
         self._canvas.peek = False
@@ -1027,26 +1026,24 @@ class QtCompareView(QWidget):
         self._canvas.refresh()
         self.evt_mode_changed.emit(mode)
 
-    @property
     def position(self) -> float:
         """Position of the divider as a fraction of the view, from the left or the top."""
         return self._canvas.position
 
-    def set_position(self, position: float) -> None:
+    def setPosition(self, position: float) -> None:
         """Set the position of the divider as a fraction of the view, from the left or the top."""
         position = min(max(float(position), 0.0), 1.0)
-        if position == self.position:
+        if position == self.position():
             return
         self._canvas.position = position
         self._canvas.update()
         self.evt_position_changed.emit(position)
 
-    @property
     def orientation(self) -> Orientation:
         """Orientation of the divider."""
         return self._canvas.orientation
 
-    def set_orientation(self, orientation: Orientation) -> None:
+    def setOrientation(self, orientation: Orientation) -> None:
         """Set the orientation of the divider; the left image is on the left of it or above it."""
         if orientation not in ORIENTATIONS:
             raise ValueError(  # noqa: TRY003
@@ -1056,32 +1053,29 @@ class QtCompareView(QWidget):
         self._canvas.update()
         self._sync_toolbar()
 
-    @property
-    def blink_interval(self) -> int:
+    def blinkInterval(self) -> int:
         """Time for which each image is shown in the blink mode, in milliseconds."""
         return self._blink_timer.interval()
 
-    def set_blink_interval(self, interval: int) -> None:
+    def setBlinkInterval(self, interval: int) -> None:
         """Set the time for which each image is shown in the blink mode, in milliseconds (200 to 5000)."""
         self._blink_timer.setInterval(min(max(int(interval), BLINK_RANGE[0]), BLINK_RANGE[1]))
         self._sync_toolbar()
 
-    @property
-    def blink_paused(self) -> bool:
+    def isBlinkPaused(self) -> bool:
         """Whether the blink mode stays on one image."""
         return self._paused
 
-    def set_blink_paused(self, paused: bool) -> None:
+    def setBlinkPaused(self, paused: bool) -> None:
         """Stay on the visible image of the blink mode, or continue to alternate."""
         self._paused = bool(paused)
         self._sync_toolbar()
 
-    @property
     def squares(self) -> int:
         """Number of checkerboard squares along the longer side of the images."""
         return self._canvas.squares
 
-    def set_squares(self, squares: int) -> None:
+    def setSquares(self, squares: int) -> None:
         """Set the number of checkerboard squares along the longer side of the images (2 to 40)."""
         self._canvas.squares = min(max(int(squares), SQUARES_RANGE[0]), SQUARES_RANGE[1])
         if self._canvas.pair is not None:
@@ -1090,12 +1084,11 @@ class QtCompareView(QWidget):
         self._sync_toolbar()
 
     # View ------------------------------------------------------------------------------------------------------------
-    @property
     def zoom(self) -> float:
         """Size of one image pixel in screen pixels; 1 is a 1:1 view, also on high-DPI screens."""
         return self._canvas.view()[1] * self._canvas.devicePixelRatioF()
 
-    def set_zoom(self, zoom: float) -> None:
+    def setZoom(self, zoom: float) -> None:
         """Set the size of one image pixel in screen pixels, keeping the middle of the view."""
         if self._canvas.pair is not None:
             self._canvas.set_view(self._canvas.view()[0], float(zoom) / self._canvas.devicePixelRatioF())
@@ -1104,7 +1097,7 @@ class QtCompareView(QWidget):
         """Fit the images to the view, and keep them fitted when it is resized."""
         self._canvas.fit()
 
-    def to_image(self) -> QImage:
+    def toImage(self) -> QImage:
         """Return the current view, with the names and the divider but without the cursor marks."""
         layout = self.layout()
         if not self.isVisible() and layout is not None:
@@ -1114,17 +1107,17 @@ class QtCompareView(QWidget):
     # Events ----------------------------------------------------------------------------------------------------------
     def _sync_toolbar(self) -> None:
         """Show the state in the toolbar and run the timer only while the images alternate."""
-        mode, has_images = self.mode, self._canvas.pair is not None
-        self._mode_toggle.buttons[list(COMPARE_VIEW_MODES).index(mode)].setChecked(True)
+        mode, has_images = self.mode(), self._canvas.pair is not None
+        self._mode_toggle.button_group.buttons()[list(COMPARE_VIEW_MODES).index(mode)].setChecked(True)
         self._controls.setCurrentIndex(self._control_pages.get(mode, 0))
-        turned = "horizontal" if self.orientation == "vertical" else "vertical"
+        turned = "horizontal" if self.orientation() == "vertical" else "vertical"
         self._orientation_btn.set_qta(f"mdi6.arrow-split-{turned}")
         self._orientation_btn.setToolTip(f"Use a {turned} divider")
         self._pause_btn.set_qta("mdi6.play" if self._paused else "mdi6.pause")
         self._pause_btn.setToolTip("Continue (press Space)" if self._paused else "Pause (press Space)")
         with hp.qt_signals_blocked(self._interval_spin, self._squares_spin):
-            self._interval_spin.setValue(self.blink_interval)
-            self._squares_spin.setValue(self.squares)
+            self._interval_spin.setValue(self.blinkInterval())
+            self._squares_spin.setValue(self.squares())
         for button in (self._fit_btn, self._actual_btn):
             button.setEnabled(has_images)
         blinking = mode == "blink" and has_images and not self._paused and self.isVisible()
@@ -1135,16 +1128,16 @@ class QtCompareView(QWidget):
                 self._blink_timer.stop()
 
     def _on_mode_clicked(self, index: int) -> None:
-        self.set_mode(list(COMPARE_VIEW_MODES)[index])
+        self.setMode(list(COMPARE_VIEW_MODES)[index])
 
     def _on_turn_divider(self) -> None:
-        self.set_orientation("horizontal" if self.orientation == "vertical" else "vertical")
+        self.setOrientation("horizontal" if self.orientation() == "vertical" else "vertical")
 
     def _on_toggle_pause(self) -> None:
-        self.set_blink_paused(not self._paused)
+        self.setBlinkPaused(not self._paused)
 
     def _on_actual_size(self) -> None:
-        self.set_zoom(1.0)
+        self.setZoom(1.0)
 
     def _on_blink(self) -> None:
         self._canvas.show_right = not self._canvas.show_right
@@ -1164,18 +1157,18 @@ class QtCompareView(QWidget):
         """Pick a mode (1-5), move the divider (arrows), zoom (+ and -), pause or show the right image (Space)."""
         key = event.key()
         steps = {Qt.Key.Key_Left: -1, Qt.Key.Key_Right: 1}
-        if self.orientation == "horizontal":
+        if self.orientation() == "horizontal":
             steps.update({Qt.Key.Key_Up: -1, Qt.Key.Key_Down: 1})
         if Qt.Key.Key_1 <= key <= Qt.Key.Key_5:
-            self.set_mode(list(COMPARE_VIEW_MODES)[int(key) - int(Qt.Key.Key_1)])
-        elif key in steps and self.mode == "swipe":
-            self.set_position(self.position + steps[Qt.Key(key)] * self.KEY_STEP)
+            self.setMode(list(COMPARE_VIEW_MODES)[int(key) - int(Qt.Key.Key_1)])
+        elif key in steps and self.mode() == "swipe":
+            self.setPosition(self.position() + steps[Qt.Key(key)] * self.KEY_STEP)
         elif key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):
             self._canvas.zoom_by(1 / 1.2 if key == Qt.Key.Key_Minus else 1.2)
-        elif key == Qt.Key.Key_Space and self.mode == "blink":
+        elif key == Qt.Key.Key_Space and self.mode() == "blink":
             if not event.isAutoRepeat():
                 self._on_toggle_pause()
-        elif key == Qt.Key.Key_Space and self.mode != "side_by_side":
+        elif key == Qt.Key.Key_Space and self.mode() != "side_by_side":
             self._canvas.peek = True
             self._canvas.update()
         else:

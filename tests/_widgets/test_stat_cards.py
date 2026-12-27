@@ -182,9 +182,9 @@ def test_click_selects_and_deselects(qtbot, make_cards):
     clicked, selected = record(cards.evt_clicked), record(cards.evt_selection_changed)
     qtbot.mouseClick(cards._cards["k1"], Qt.MouseButton.LeftButton)
     qtbot.mouseClick(cards._cards["k2"], Qt.MouseButton.LeftButton)
-    assert cards.selected == "k2"
+    assert cards.selected() == "k2"
     qtbot.mouseClick(cards._cards["k2"], Qt.MouseButton.LeftButton)
-    assert cards.selected is None
+    assert cards.selected() is None
     assert clicked == ["k1", "k2", "k2"]
     assert selected == ["k1", "k2", None]
 
@@ -209,52 +209,52 @@ def test_cards_are_inert_by_default(qtbot, make_cards):
 def test_set_selected_emits_on_change_only(make_cards):
     cards = make_cards(selectable=True)
     selected = record(cards.evt_selection_changed)
-    cards.set_selected("k1")
-    cards.set_selected("k1")
+    cards.setSelected("k1")
+    cards.setSelected("k1")
     assert selected == ["k1"]
     with pytest.raises(KeyError):
-        cards.set_selected("missing")
+        cards.setSelected("missing")
 
 
 def test_update_stat_keeps_the_card(make_cards):
     cards = make_cards()
     card = cards._cards["k1"]
     height = cards.heightForWidth(1000)
-    cards.update_stat("k1", value=5, reference=4, status="ok")
+    cards.updateStat("k1", value=5, reference=4, status="ok")
     assert cards._cards["k1"] is card
     assert cards.stat("k1") == Stat("k1", "Title 1", 5, reference=4, status="ok")
     assert card.accessibleName() == "Title 1: 5. Status: ok"
     assert cards.heightForWidth(1000) > height
     assert card.height() == cards.heightForWidth(1000)
     with pytest.raises(KeyError):
-        cards.update_stat("missing", value=1)
+        cards.updateStat("missing", value=1)
     with pytest.raises(TypeError):
-        cards.update_stat("k1", unknown=1)
+        cards.updateStat("k1", unknown=1)
 
 
 def test_set_stats_reuses_cards_and_drops_a_removed_selection(make_cards):
     cards = make_cards(selectable=True)
-    cards.set_selected("k1")
+    cards.setSelected("k1")
     selected = record(cards.evt_selection_changed)
     card = cards._cards["k1"]
-    cards.set_stats(reversed(make_stats(3)))
+    cards.setStats(reversed(make_stats(3)))
     assert cards._cards["k1"] is card
     assert [stat.key for stat in cards.stats()] == ["k2", "k1", "k0"]
-    assert cards.selected == "k1"
+    assert cards.selected() == "k1"
     assert selected == []
     cards.clear()
     assert selected == [None]
     assert cards.stats() == []
     assert cards.heightForWidth(500) == 0
     with pytest.raises(ValueError, match="unique"):
-        cards.set_stats([Stat("a", "A"), Stat("a", "B")])
+        cards.setStats([Stat("a", "A"), Stat("a", "B")])
 
 
 def test_listener_can_replace_the_stats(qtbot, make_cards):
     cards = make_cards(selectable=True)
     cards.evt_clicked.connect(lambda _: cards.clear())
     qtbot.mouseClick(cards._cards["k1"], Qt.MouseButton.LeftButton)
-    assert cards.selected is None
+    assert cards.selected() is None
 
 
 def test_copy(make_cards, monkeypatch):
@@ -266,15 +266,15 @@ def test_copy(make_cards, monkeypatch):
             Stat("b", "FDR", status="error"),
         ],
     )
-    actions = {action.text(): action for action in cards.make_menu("a").actions()}
+    actions = {action.text(): action for action in cards.makeMenu("a").actions()}
     actions["Copy value"].trigger()
     actions["Copy all as table"].trigger()
     assert copied == [
         "1234567.5",
         "Title\tValue\tUnit\tReference\tStatus\nMedian TIC\t1234567.5\tcounts\t2\t\nFDR\t\t\t\terror",
     ]
-    assert not cards.make_menu("b").actions()[0].isEnabled()
-    assert [action.text() for action in cards.make_menu().actions()] == ["Copy all as table"]
+    assert not cards.makeMenu("b").actions()[0].isEnabled()
+    assert [action.text() for action in cards.makeMenu().actions()] == ["Copy all as table"]
 
 
 def test_tooltip(make_cards):
@@ -309,7 +309,7 @@ def test_painting(make_cards, width):
         Stat("e", "", 4, reference=5, better="higher"),
     ]
     cards = make_cards(stats, width=width, selectable=True)
-    cards.set_selected("b")
+    cards.setSelected("b")
     cards._cards["a"].setFocus(Qt.FocusReason.TabFocusReason)
     THEMES.evt_theme_changed.emit()
     assert not cards.grab().isNull()

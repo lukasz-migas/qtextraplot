@@ -96,7 +96,7 @@ def refresh(*_: object) -> None:
     """Redraw the image and describe what is shown."""
     items = legend.items()
     # a hidden class cannot be highlighted, dimming the rest would only confuse
-    highlighted = hovered if hovered in legend.visible_keys() else None
+    highlighted = hovered if hovered in legend.visibleKeys() else None
     image.show_items(items, highlighted)
     shown = [item for item in items if item.visible and highlighted in (None, item.key)]
     area = sum(item.count for item in shown) * (PIXEL_SIZE_UM / 1000) ** 2

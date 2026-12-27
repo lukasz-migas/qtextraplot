@@ -83,7 +83,7 @@ def filter_checks(key: str | None) -> None:
 
 
 cards.evt_selection_changed.connect(filter_checks)
-filter_checks(cards.selected)
+filter_checks(cards.selected())
 
 hp.make_v_layout(cards, status, table, stretch_id=2, spacing=10, margin=12, parent=window)
 THEMES.apply(window)

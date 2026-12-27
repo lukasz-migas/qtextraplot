@@ -147,7 +147,7 @@ class _LegendCanvas(QWidget):
         # the same width for all entries, so that labels line up
         has_line = any(item.marker == "line" for item in self._legend.items())
         self._marker_width = self.LINE_WIDTH if has_line else self.MARKER_SIZE
-        keys = self._legend.listed_keys()
+        keys = self._legend.listedKeys()
         if self._focused not in keys:
             self._focused = keys[0] if keys else None
         self._describe_focus()
@@ -158,7 +158,7 @@ class _LegendCanvas(QWidget):
         """Width needed to paint an entry without eliding its label."""
         metrics = QFontMetricsF(self.font())
         width = 2 * self.PADDING + self._marker_width + self.GAP + metrics.horizontalAdvance(item.label) + 1
-        count = self._legend.count_text(item)
+        count = self._legend.countText(item)
         return width + (self.GAP + metrics.horizontalAdvance(count) + 1 if count else 0)
 
     def row_height(self) -> int:
@@ -190,7 +190,7 @@ class _LegendCanvas(QWidget):
             self.ensurePolished()
             if len(self._cells) > 8:
                 self._cells.clear()
-            self._cells[width] = self.arrange(self._legend.listed_items(), width)
+            self._cells[width] = self.arrange(self._legend.listedItems(), width)
         return self._cells[width]
 
     def hint_width(self, items: list[LegendItem], limit: float) -> int:
@@ -264,7 +264,7 @@ class _LegendCanvas(QWidget):
         marker_rect = QRectF(rect.left() + self.PADDING, rect.top(), marker_width, rect.height())
         self._paint_marker(painter, item, marker_rect, colors)
         metrics = QFontMetricsF(self.font())
-        count = self._legend.count_text(item)
+        count = self._legend.countText(item)
         count_width = metrics.horizontalAdvance(count) + 1 if count else 0
         text_rect = rect.adjusted(self.PADDING + marker_width + self.GAP, 0, -self.PADDING, 0)
         label_width = text_rect.width() - (count_width + self.GAP if count else 0)
@@ -316,7 +316,7 @@ class _LegendCanvas(QWidget):
         self._timer.stop()
         key, self._pending = self._pending, None
         if key is not None:
-            self._legend.set_visible(key, not self._legend.item(key).visible)
+            self._legend.setItemVisible(key, not self._legend.item(key).visible)
             self.update()
 
     def mousePressEvent(self, event: QMouseEvent) -> None:
@@ -375,7 +375,7 @@ class _LegendCanvas(QWidget):
             pos = self.mapToGlobal(rect.bottomLeft().toPoint() if rect else QPoint(0, 0))
         else:
             key = self.key_at(QPointF(event.pos()))
-        hp.delete_menu_on_hide(self._legend.make_menu(key)).popup(pos)
+        hp.delete_menu_on_hide(self._legend.makeMenu(key)).popup(pos)
 
     def event(self, event: QEvent) -> bool:
         """Show the full label and what a click does as a tooltip."""
@@ -446,9 +446,9 @@ class _LegendCanvas(QWidget):
         self._show_focus = True
         if pressed in moves:
             self._set_focused(self._next_key(pressed))
-            self._legend.ensure_visible(self.cells()[0][self._focused])
+            self._legend.ensureVisible(self.cells()[0][self._focused])
         elif pressed == Qt.Key.Key_Space:
-            self._legend.set_visible(self._focused, not self._legend.item(self._focused).visible)
+            self._legend.setItemVisible(self._focused, not self._legend.item(self._focused).visible)
         else:
             self._legend.solo(self._focused)
         self.update()
@@ -587,10 +587,10 @@ class QtLegend(QWidget):
             parent=self,
         )
         THEMES.evt_theme_changed.connect(self._on_theme_changed)
-        self.set_items(items or ())
+        self.setItems(items or ())
 
     # Items -----------------------------------------------------------------------------------------------------------
-    def set_items(self, items: Iterable[LegendItem]) -> None:
+    def setItems(self, items: Iterable[LegendItem]) -> None:
         """Replace all entries without emitting ``evt_visibility_changed``."""
         new: dict[Hashable, LegendItem] = {}
         for item in items:
@@ -615,16 +615,16 @@ class QtLegend(QWidget):
         """Return one entry."""
         return self._items[key]
 
-    def listed_items(self) -> list[LegendItem]:
+    def listedItems(self) -> list[LegendItem]:
         """Return the entries that match the search."""
         text = self._search.text().strip().casefold()
         return [item for item in self._items.values() if text in item.label.casefold()]
 
-    def listed_keys(self) -> list[Hashable]:
+    def listedKeys(self) -> list[Hashable]:
         """Return the keys of the entries that match the search."""
-        return [item.key for item in self.listed_items()]
+        return [item.key for item in self.listedItems()]
 
-    def update_item(self, key: Hashable, **changes: ty.Any) -> None:
+    def updateItem(self, key: Hashable, **changes: ty.Any) -> None:
         """Change the label, colour, count, marker or visibility of one entry."""
         old = self._items[key]
         new = replace(old, **changes)
@@ -638,13 +638,13 @@ class QtLegend(QWidget):
         self._canvas.refresh()
         if new.color != old.color:
             self.evt_color_changed.emit(key, new.color)
-        self.set_visible(key, new.visible)
+        self.setItemVisible(key, new.visible)
 
-    def set_color(self, key: Hashable, color: str) -> None:
+    def setColor(self, key: Hashable, color: str) -> None:
         """Change the colour of one entry."""
-        self.update_item(key, color=color)
+        self.updateItem(key, color=color)
 
-    def count_text(self, item: LegendItem) -> str:
+    def countText(self, item: LegendItem) -> str:
         """Return the displayed count of an entry."""
         return f"{item.count:,}" if self.show_counts and item.count is not None else ""
 
@@ -653,11 +653,11 @@ class QtLegend(QWidget):
         """Return the visibility of every entry."""
         return {key: item.visible for key, item in self._items.items()}
 
-    def visible_keys(self) -> list[Hashable]:
+    def visibleKeys(self) -> list[Hashable]:
         """Return the keys of the visible entries."""
         return [key for key, item in self._items.items() if item.visible]
 
-    def set_visible(self, key: Hashable, visible: bool) -> None:
+    def setItemVisible(self, key: Hashable, visible: bool) -> None:
         """Show or hide one entry."""
         if key not in self._items:
             raise KeyError(key)
@@ -667,18 +667,18 @@ class QtLegend(QWidget):
         """Show only one entry, or bring back the earlier visibility when it is already the only one."""
         if key not in self._items:
             raise KeyError(key)
-        if self.visible_keys() == [key]:
+        if self.visibleKeys() == [key]:
             before = self._before_solo or {}
             self._set_visibility({other: before.get(other, True) for other in self._items})
             return
         before = self._before_solo or self.visibility()
         self._set_visibility({other: other == key for other in self._items}, before_solo=before)
 
-    def show_all(self) -> None:
+    def showAll(self) -> None:
         """Show all entries."""
         self._set_visibility(dict.fromkeys(self._items, True))
 
-    def hide_all(self) -> None:
+    def hideAll(self) -> None:
         """Hide all entries."""
         self._set_visibility(dict.fromkeys(self._items, False))
 
@@ -699,7 +699,7 @@ class QtLegend(QWidget):
         self.evt_visibility_changed.emit(visibility)
 
     # Image -----------------------------------------------------------------------------------------------------------
-    def to_image(self, background: str | None = None, scale: float = 2, include_hidden: bool = False) -> QImage:
+    def toImage(self, background: str | None = None, scale: float = 2, include_hidden: bool = False) -> QImage:
         """Draw the whole legend, including the part that is scrolled out of view.
 
         Parameters
@@ -758,29 +758,29 @@ class QtLegend(QWidget):
         painter.end()
         return image
 
-    def copy_to_clipboard(self) -> None:
+    def copyToClipboard(self) -> None:
         """Copy the legend as an image."""
-        hp.copy_image_to_clipboard(self.to_image())
+        hp.copy_image_to_clipboard(self.toImage())
 
     # Internals -------------------------------------------------------------------------------------------------------
-    def make_menu(self, key: Hashable | None = None) -> QMenu:
+    def makeMenu(self, key: Hashable | None = None) -> QMenu:
         """Return the context menu for one entry, or for the empty area when ``key`` is None."""
         menu = hp.make_menu(self)
-        visible = self.visible_keys()
+        visible = self.visibleKeys()
         if key is not None:
             alone = visible == [key]
             title = "Show earlier entries again" if alone else "Show only this"
             hp.make_menu_item(menu, title, menu=menu, func=lambda: self.solo(key))
-        hp.make_menu_item(menu, "Show all", menu=menu, func=self.show_all, disabled=len(visible) == len(self._items))
-        hp.make_menu_item(menu, "Hide all", menu=menu, func=self.hide_all, disabled=not visible)
+        hp.make_menu_item(menu, "Show all", menu=menu, func=self.showAll, disabled=len(visible) == len(self._items))
+        hp.make_menu_item(menu, "Hide all", menu=menu, func=self.hideAll, disabled=not visible)
         hp.make_menu_item(menu, "Invert", menu=menu, func=self.invert, disabled=not self._items)
         menu.addSeparator()
         if key is not None and self.colors_editable:
             hp.make_menu_item(menu, "Change colour...", menu=menu, func=lambda: self._pick_color(key))
-        hp.make_menu_item(menu, "Copy as image", menu=menu, func=self.copy_to_clipboard, disabled=not visible)
+        hp.make_menu_item(menu, "Copy as image", menu=menu, func=self.copyToClipboard, disabled=not visible)
         return menu
 
-    def ensure_visible(self, rect: QRectF) -> None:
+    def ensureVisible(self, rect: QRectF) -> None:
         """Scroll to an entry."""
         center = rect.center().toPoint()
         self._scroll.ensureVisible(center.x(), center.y(), 0, round(rect.height() / 2))
@@ -788,7 +788,7 @@ class QtLegend(QWidget):
     def _pick_color(self, key: Hashable) -> None:
         color = hp.get_color(self, self._items[key].color)
         if color is not None and key in self._items:
-            self.set_color(key, color)
+            self.setColor(key, color)
 
     def _on_search(self, _text: str) -> None:
         self._canvas.reset()
