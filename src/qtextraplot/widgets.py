@@ -10,6 +10,12 @@ from qtpy.QtCore import Qt, QTimer, Signal
 from qtpy.QtGui import QColor, QIcon, QImage, QMouseEvent, QPixmap
 from qtpy.QtWidgets import QPushButton, QVBoxLayout, QWidget
 
+from qtextraplot._widgets.compare_view import QtCompareView
+from qtextraplot._widgets.legend import LegendItem, QtLegend
+from qtextraplot._widgets.stat_cards import QtStatCards, Stat
+
+__all__ = ("LegendItem", "QtColormapButton", "QtCompareView", "QtLegend", "QtStatCards", "Stat")
+
 
 class QtColormapButton(QPushButton):
     """Icon-sized button that previews and selects napari colormaps."""
