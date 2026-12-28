@@ -21,6 +21,14 @@ embedded in PyQt6/PySide6 applications.
 
 The napari views also come with extra overlays (colorbar, crosshair, legend).
 
+## Widgets
+
+`qtextraplot.widgets` has widgets that need no plotting backend.
+
+- [QtCompareView](docs/widgets/compare_view.md): compare two images with a divider and other views.
+- [QtLegend](docs/widgets/legend.md): an interactive legend to show, hide and highlight classes.
+- [QtStatCards](docs/widgets/stat_cards.md): a row of cards with key numbers.
+
 ## Installation
 
 ```bash
