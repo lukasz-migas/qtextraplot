@@ -111,7 +111,7 @@ class QtViewToolbar(QWidget):
                 buttons.append(self.tools_new_labels_btn)
             _radio_group = make_radio_btn_group(qt_viewer, buttons)
             toolbar_left.add_spacer()
-        if toolbar_left.n_items <= 1:  # exclude spacer from the count
+        if toolbar_left.itemCount() <= 1:  # exclude spacer from the count
             toolbar_left.setVisible(False)
 
         # right-hand toolbar
@@ -250,7 +250,7 @@ class QtViewToolbar(QWidget):
             hide=True,
         )
         toolbar_right.add_spacer()
-        if toolbar_right.n_items <= 1:  # exclude spacer from the count
+        if toolbar_right.itemCount() <= 1:  # exclude spacer from the count
             toolbar_right.setVisible(False)
 
     def on_save_figure(self, path=None):
