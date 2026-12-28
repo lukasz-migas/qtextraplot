@@ -25,6 +25,31 @@ def get_extents_from_layers(viewer) -> tuple[float, float, float, float]:
     return np.nanmin(extents[:, 0]), np.nanmax(extents[:, 1]), np.nanmin(extents[:, 2]), np.nanmax(extents[:, 3])
 
 
+def get_hotspot_limits(
+    array: np.ndarray,
+    quantile: float = 0.99,
+) -> tuple[tuple[float, float], tuple[float, float]]:
+    """Get contrast limits that hide hotspots and the full data range, without modifying the array.
+
+    The upper limit matches the threshold used by `koyo.image.clip_hotspots`. NaN and infinite values are ignored.
+    """
+    values = array[np.isfinite(array)]
+    if values.size == 0:
+        return (0.0, 1.0), (0.0, 1.0)
+    lower, upper = float(values.min()), float(values.max())
+    threshold = upper
+    if upper > 0:
+        threshold = float(np.quantile(values[values > upper / 256], quantile))
+    return _ensure_increasing(lower, threshold), _ensure_increasing(lower, upper)
+
+
+def _ensure_increasing(lower: float, upper: float) -> tuple[float, float]:
+    """Widen empty range in the same way as napari does for constant images."""
+    if lower == upper:
+        return min(lower, 0.0), max(upper, 1.0)
+    return lower, upper
+
+
 def get_multiplier(xmax: float, ymax: float) -> float:
     """Based on the maximum value, get a multiplier."""
     from koyo.utilities import find_nearest_value

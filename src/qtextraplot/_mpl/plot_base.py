@@ -961,11 +961,11 @@ class PlotBase(QWidget):
         tight: bool = True,
         dpi: int = 150,
         transparent: bool = True,
-        image_fmt: str = "png",
+        image_fmt: str | None = None,
         facecolor: str = "auto",
         resize=None,
     ):
-        """Export figure."""
+        """Export figure. The format is taken from the file extension unless `image_fmt` is specified."""
         # TODO: add option to resize the plot area
         if not hasattr(self, "_ax"):
             logger.warning("Cannot save a plot that has not been plotted yet")

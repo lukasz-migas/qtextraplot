@@ -31,6 +31,7 @@ from qtextraplot._napari.components.overlays.object_outlines import (
 )
 from qtextraplot._napari.image.components.viewer_model import Viewer
 from qtextraplot._napari.image.qt_viewer import QtViewer
+from qtextraplot._napari.image.utilities import get_hotspot_limits
 
 MUTEX = QMutex()
 IMAGE_NAME, PAINT_NAME, MASK_NAME, LABELS_NAME, SHAPES_NAME = (
@@ -108,13 +109,24 @@ class NapariImageView(ViewerBase):
         clip: bool = True,
         **kwargs: ty.Any,
     ) -> Image:
-        """Update data."""
-        if clip:
+        """Update data.
+
+        If `clip` is set, hotspots are hidden by lowering the upper contrast limit and the layer keeps the original
+        values. RGB images have no contrast limits, so their values are clipped instead.
+        """
+        is_rgb = kwargs.get("rgb", array.ndim == 3 and array.shape[2] in (3, 4))
+        limits = data_range = None
+        if clip and is_rgb:
             array = clip_hotspots(array)
+        elif clip:
+            limits, data_range = get_hotspot_limits(array)
 
         if self.image_layer is None:
-            if "rgb" not in kwargs:
-                kwargs["rgb"] = array.ndim == 3 and array.shape[2] in (3, 4)
+            kwargs["rgb"] = is_rgb
+            if kwargs.get("contrast_limits") is not None:
+                data_range = None  # limits specified by the user take priority
+            else:
+                kwargs["contrast_limits"] = limits
 
             self.image_layer: Image = self.viewer.add_image(  # type: ignore[no-untyped-call]
                 array,
@@ -124,10 +136,13 @@ class NapariImageView(ViewerBase):
             )
             self.image_layer.interpolation2d = interpolation  # type: ignore[attr-defined]
             self.image_layer._keep_auto_contrast = True  # type: ignore[attr-defined]
+            if data_range is not None:
+                # allow the hotspots to be brought back with the contrast slider
+                self.image_layer.contrast_limits_range = data_range
         else:
             if self.image_layer.rgb and array.ndim == 2:
                 self.remove_layer(self.image_layer)
-                return self.plot(array, name=name, colormap=colormap, interpolation=interpolation, clip=False, **kwargs)
+                return self.plot(array, name=name, colormap=colormap, interpolation=interpolation, clip=clip, **kwargs)
             if not self.image_layer.rgb and array.ndim == 3 and array.shape[2] in (3, 4):
                 self.remove_layer(self.image_layer)
                 return self.plot(
@@ -145,7 +160,9 @@ class NapariImageView(ViewerBase):
             if colormap is not None:
                 self.image_layer.colormap = colormap
             # update contrast limits
-            self.update_image_contrast_limits(self.image_layer)
+            self.update_image_contrast_limits(self.image_layer, data_range)
+            if limits is not None:
+                self.image_layer.contrast_limits = limits
         return self.image_layer
 
     def plot_rgb(self, array: np.ndarray, name: str = IMAGE_NAME, **kwargs: ty.Any) -> Image:
