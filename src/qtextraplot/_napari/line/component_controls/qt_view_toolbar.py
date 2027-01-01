@@ -81,7 +81,7 @@ class QtViewLeftToolbar(QtMiniToolbar):
             viewer.drag_tool.events.active.connect(self._on_active_tool_change)
 
         self.add_spacer()
-        if self.n_items == 0:
+        if self.itemCount() == 0:
             self.setVisible(False)
 
     def connect_toolbar(self) -> None:
@@ -208,7 +208,7 @@ class QtViewRightToolbar(QtMiniToolbar):
         self.tools_erase_btn.hide()
         self.add_spacer()
 
-        if self.n_items == 0:
+        if self.itemCount() == 0:
             self.setVisible(False)
 
     def connect_toolbar(self) -> None:
