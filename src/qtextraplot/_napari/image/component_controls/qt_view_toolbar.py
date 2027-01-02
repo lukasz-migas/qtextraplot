@@ -12,8 +12,6 @@ from qtextra.widgets.qt_toolbar_mini import QtMiniToolbar
 from qtpy.QtCore import Qt
 from qtpy.QtWidgets import QDialog, QWidget
 
-from qtextraplot._napari.image.component_controls.qt_layer_buttons import make_qta_btn
-
 
 class QtViewToolbar(QWidget):
     """Qt toolbars."""
@@ -121,26 +119,14 @@ class QtViewToolbar(QWidget):
             checkable=False,
             func=qt_viewer.on_toggle_controls_dialog,
         )
-        self.tools_grid_btn = make_qta_btn(
-            self,
-            "grid_off",
-            "Toggle grid view. Right-click on the button to change grid settings.",
+        self.tools_grid_btn = toolbar_right.add_qta_tool(
+            "mdi6.view-grid",
+            tooltip="Toggle tiled grid view. Right-click on the button to change grid settings.",
             checkable=True,
-            checked=self.viewer.canvas.grid.enabled,
-            checked_icon_name="grid_on",
+            check=self.viewer.canvas.grid.enabled,
             func=self._toggle_grid_visible,
             func_menu=self.open_grid_popup,
         )
-        toolbar_right.add_button(self.tools_grid_btn)
-        if self.allow_crosshair:
-            self.tools_cross_btn = toolbar_right.add_qta_tool(
-                "crosshair",
-                tooltip="Show/hide crosshair. Right-click on the button to change crosshair settings.",
-                checkable=True,
-                check=self.viewer.cross_hair.visible,
-                func=self._toggle_crosshair_visible,
-                func_menu=self.on_open_crosshair_config,
-            )
         if self.allow_object_outlines:
             self.tools_object_outlines_btn = toolbar_right.add_qta_tool(
                 "polygon",
@@ -203,6 +189,15 @@ class QtViewToolbar(QWidget):
             func=self._toggle_axes_visible,
             func_menu=self.on_open_axes_config,
         )
+        if self.allow_crosshair:
+            self.tools_cross_btn = toolbar_right.add_qta_tool(
+                "crosshair",
+                tooltip="Show/hide crosshair. Right-click on the button to change crosshair settings.",
+                checkable=True,
+                check=self.viewer.cross_hair.visible,
+                func=self._toggle_crosshair_visible,
+                func_menu=self.on_open_crosshair_config,
+            )
         self.tools_cursor_crosshair_btn = toolbar_right.add_qta_tool(
             "cursor_crosshair",
             tooltip="Show/hide cursor crosshair. Right-click on the button to change cursor crosshair settings.",
@@ -220,7 +215,7 @@ class QtViewToolbar(QWidget):
             func_menu=self.on_open_coordinate_grid_config,
         )
         self.tools_colorbar_btn = toolbar_right.add_qta_tool(
-            "colorbar",
+            "mdi6.gradient-vertical",
             tooltip="Show/hide colorbar. Right-click on the button to change colorbar settings.",
             checkable=True,
             func=self._toggle_color_bar_visible,
@@ -239,7 +234,7 @@ class QtViewToolbar(QWidget):
             func_menu=self.on_open_save_figure,
         )
         self.tools_zoomout_btn = toolbar_right.add_qta_tool(
-            "zoom_out",
+            "mdi6.fit-to-screen-outline",
             tooltip="Reset view. Hold 'Control' and double-click to reset view.",
             func=self.viewer.reset_view,
         )
