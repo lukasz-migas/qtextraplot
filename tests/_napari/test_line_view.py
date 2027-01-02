@@ -31,6 +31,77 @@ from qtextraplot._napari.line.wrapper import NapariLineView  # noqa: E402
 from qtextraplot._napari.widgets import QtScreenshotDialog  # noqa: E402
 
 
+@pytest.mark.parametrize("allow_legend", [True, False])
+def test_view_toolbars_share_button_order_and_icons(qtbot: QtBot, allow_legend: bool) -> None:
+    """Shared image, embedded plot, and standalone plot actions have the same placement and icons."""
+    pytest.importorskip("napari_plot._qt.component_controls.qt_plot_display_controls")
+    from napari_plot._qt.qt_toolbar import QtViewToolbar as StandaloneToolbar
+    from qtpy.QtCore import QSize
+
+    from qtextraplot._napari.image.component_controls.qt_view_toolbar import QtViewToolbar as ImageToolbar
+    from qtextraplot._napari.image.components.viewer_model import Viewer as ImageViewer
+
+    image_viewer = ImageViewer()
+    plot_viewer = ViewerModel()
+    image_host, plot_host = QWidget(), QWidget()
+    image_host.viewer = image_viewer
+    plot_host.viewer = plot_viewer
+    qtbot.addWidget(image_host)
+    qtbot.addWidget(plot_host)
+    image_host.on_toggle_controls_dialog = plot_host.on_toggle_controls_dialog = lambda: None
+    plot_host.clipboard = plot_host.on_save_figure = lambda: None
+    image = ImageToolbar(None, image_viewer, image_host, allow_legend=allow_legend)
+    embedded = QtViewRightToolbar(plot_host, plot_viewer, plot_host, allow_legend=allow_legend)
+    standalone = StandaloneToolbar(plot_viewer, plot_host)
+
+    shared = [
+        (image.layers_btn, embedded.layers_btn, standalone.layers_btn),
+        (image.tools_grid_btn, embedded.display_controls.grid_btn, standalone.display_controls.grid_btn),
+    ]
+    if allow_legend:
+        shared.append((image.tools_legend_btn, embedded.tools_legend_btn, standalone.tools_legend_btn))
+    shared.extend(
+        [
+            (image.tools_text_btn, embedded.tools_text_btn, standalone.tools_text_btn),
+            (
+                image.tools_name_overlay_btn,
+                embedded.display_controls.layer_labels_btn,
+                standalone.display_controls.layer_labels_btn,
+            ),
+            (image.tools_axes_btn, embedded.tools_axes_btn, standalone.tools_axis_btn),
+            (image.tools_coordinate_grid_btn, embedded.tools_grid_btn, standalone.tools_grid_btn),
+            (
+                image.tools_colorbar_btn,
+                embedded.display_controls.colorbar_btn,
+                standalone.display_controls.colorbar_btn,
+            ),
+            (image.tools_clip_btn, embedded.tools_clip_btn, standalone.tools_clip_btn),
+            (image.tools_zoomout_btn, embedded.tools_zoomout_btn, standalone.tools_zoomout_btn),
+        ],
+    )
+
+    for toolbar, buttons in zip(
+        (image.toolbar_right, embedded, standalone.toolbar_right),
+        zip(*shared, strict=True),
+        strict=True,
+    ):
+        indices = [toolbar.layout_.indexOf(button) for button in buttons]
+        assert indices == sorted(set(indices))
+        assert all(index >= 0 for index in indices)
+    assert image.toolbar_right.layout_.indexOf(image.tools_save_btn) + 1 == image.toolbar_right.layout_.indexOf(
+        image.tools_zoomout_btn,
+    )
+    assert embedded.layout_.indexOf(embedded.tools_save_btn) + 1 == embedded.layout_.indexOf(embedded.tools_zoomout_btn)
+
+    size = QSize(24, 24)
+    for buttons in (*shared, (embedded.tools_tool_btn, standalone.tools_tool_btn)):
+        icons = [button.icon().pixmap(size).toImage() for button in buttons]
+        assert all(icon == icons[0] for icon in icons[1:]), buttons[0].toolTip()
+    assert image.tools_grid_btn.icon().pixmap(size).toImage() != (
+        image.tools_coordinate_grid_btn.icon().pixmap(size).toImage()
+    )
+
+
 def test_line_toolbar_controls_napari_plot_legend(qtbot) -> None:
     """The embedded toolbar should control napari-plot's native legend."""
     viewer = ViewerModel()

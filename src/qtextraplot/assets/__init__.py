@@ -55,10 +55,10 @@ update_icon_mapping(
         "zoom": "ri.zoom-in-line",
         "new_points": "mdi6.scatter-plot",
         "new_shapes": "mdi6.shape-outline",
-        "legend": "mdi.map-legend",
+        "legend": "mdi6.format-list-bulleted-square",
         "axes": "mdi6.axis-arrow",
         "cursor_crosshair": "mdi6.crosshairs",
-        "coordinate_grid": "mdi6.grid-large",
+        "coordinate_grid": "mdi6.grid",
     },
     key="qtextraplot",
 )

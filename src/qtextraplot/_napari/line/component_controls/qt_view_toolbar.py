@@ -136,26 +136,11 @@ class QtViewRightToolbar(QtMiniToolbar):
             func=qt_viewer.on_toggle_controls_dialog,
         )
         self.tools_tool_btn = self.add_qta_tool(
-            "zoom",
-            tooltip="Select current tool.",
+            "mdi6.cursor-default-click-outline",
+            tooltip="Select plot interaction tool.",
             checkable=False,
             func=self._open_tools_menu,
         )
-        self.tools_grid_btn = self.add_qta_tool(
-            "coordinate_grid",
-            tooltip="Show/hide plot grid lines",
-            checkable=True,
-            check=viewer.grid_lines.visible,
-            func=self._toggle_grid_lines_visible,
-            func_menu=self._open_grid_lines_controls,
-        )
-        if qt_plot_display_controls is not None:
-            self.display_controls = qt_plot_display_controls.QtPlotDisplayControls(
-                self,
-                viewer,
-                open_grid_settings=self.on_open_grid_config,
-                open_label_settings=self.on_open_layer_labels_config,
-            )
         if self.allow_legend:
             self.tools_legend_btn = self.add_qta_tool(
                 "legend",
@@ -175,13 +160,36 @@ class QtViewRightToolbar(QtMiniToolbar):
             func_menu=self.on_open_text_config,
         )
         self.tools_axes_btn = self.add_qta_tool(
-            "axes_label",
-            tooltip="Show axes controls. Right-click on the button to change axes settings.",
+            "axes",
+            tooltip="Show/hide axes. Right-click on the button to change axes settings.",
             checkable=True,
             check=viewer.axis.visible,
             func=self._toggle_axes_visible,
             func_menu=self.on_open_axes_config,
         )
+        self.tools_grid_btn = self.add_qta_tool(
+            "coordinate_grid",
+            tooltip="Show/hide plot grid lines",
+            checkable=True,
+            check=viewer.grid_lines.visible,
+            func=self._toggle_grid_lines_visible,
+            func_menu=self._open_grid_lines_controls,
+        )
+        if qt_plot_display_controls is not None:
+            self.display_controls = qt_plot_display_controls.QtPlotDisplayControls(
+                self,
+                viewer,
+                open_grid_settings=self.on_open_grid_config,
+                open_label_settings=self.on_open_layer_labels_config,
+            )
+            # Place shared display controls in the same order as in the image toolbar.
+            first_overlay = self.tools_legend_btn if self.allow_legend else self.tools_text_btn
+            self.insert_button(self.display_controls.grid_btn, self.layout_.indexOf(first_overlay), set_size=False)
+            self.insert_button(
+                self.display_controls.layer_labels_btn,
+                self.layout_.indexOf(self.tools_axes_btn),
+                set_size=False,
+            )
         self.tools_clip_btn = self.add_qta_tool(
             "screenshot",
             tooltip="Copy figure to clipboard. Right-click on the button to open export settings.",
@@ -195,8 +203,8 @@ class QtViewRightToolbar(QtMiniToolbar):
             func_menu=self.on_open_save_figure,
         )
         self.tools_zoomout_btn = self.add_qta_tool(
-            "zoom_out",
-            tooltip="Zoom-out. Right-click on the button to open camera settings.",
+            "mdi6.fit-to-screen-outline",
+            tooltip="Reset view. Right-click on the button to open camera settings.",
             func=viewer.reset_view,
             func_menu=self.on_open_camera_config,
         )
